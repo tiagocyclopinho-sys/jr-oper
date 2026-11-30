@@ -74,6 +74,8 @@ JR-Oper (como /banco-horas), com login e senha, para Tiago, Victor Hugo e Paulo 
 - 30/11: aba Folgas e Faltas (7.13.0, migration 90), vale a partir de dez/26. Falta: peso devolvido.
 - 30/11: aba Requisitos sem planilha (7.14.0, migration 93): o sistema monta, o Victor marca Conta/Abona
   e lança à mão o Acerto de caixa; vale a partir de dez/26.
+- 30/11: Prazo Rota automático (7.15.0, migration 94): previsão da Escala + 15 h, o Victor valida.
+  Fora do escopo (Tiago, 30/11): desconto do peso devolvido e painel de divergências no mês.
 
 ## Regras de negócio decididas
 - Desligado no meio do mês não entra no fechamento.

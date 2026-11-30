@@ -12,7 +12,7 @@ partir do branch `main` do GitHub.
 - Toda entrega sobe a versão em 4 lugares: `js/config.js` (appVersion),
   `js/cloudStore.js` (CloudStore.BUILD), `sw.js` (CACHE_NAME) e `version.json`
   (build, publicado_em e um `resumo_...` novo no topo).
-- Migrations ficam em `database/migration_NN_*.sql` (próxima: 94).
+- Migrations ficam em `database/migration_NN_*.sql` (próxima: 95).
 - Conferir sintaxe com `node --check js/app.js` antes de entregar.
 
 ## Regras do usuário
@@ -320,6 +320,13 @@ partir do branch `main` do GitHub.
   decisão CONTA/ABONA em `acerto_req_decisoes` (padrão CONTA), lançamento à mão (Acerto de caixa etc.) em
   `acerto_req_manual`. Vale no cálculo a partir do parâmetro REQUISITOS_APP_DESDE (202612); antes, a
   planilha importada. Nov/26 conferido com o gerador (Fusion 5 x 6: o gerador perdia "SEM  TELEFONE").
+- Prazo Rota automático (7.15.0, 30/11, migration 94 APLICADA; decisão do Tiago: o sistema calcula, o
+  Victor valida). `acerto_dados_requisitos` devolve `prazo` = linhas da Escala do período (data_escala)
+  com viagem ligada (escala_linhas.viagem_id), previsao_retorno e retorno lançado. Conta quando retorno
+  (data_retorno + hora_retorno) > previsão + PRAZO_ROTA_TOLERANCIA_H (15 h); vale para motorista e
+  ajudantes; chave PRAZO:<linha>:<pessoa>; padrão CONTA, o Victor abona. Nov/26: 24 de 292 viagens.
+- Decisões de 30/11: peso devolvido NÃO é descontado do peso; painel de divergências JR-Oper × Power BI
+  NÃO entra. Bônus em dobro da 8003 segue com o Victor (o /acerto não paga, só mostra o aviso).
 
 ## Custo de gestão (7.1.13, 06/11/2026)
 - Edge Function `sync-custo-gestao` (migration 73) grava a seção `custo_gestao` em
