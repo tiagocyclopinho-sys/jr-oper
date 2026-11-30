@@ -12,7 +12,7 @@ partir do branch `main` do GitHub.
 - Toda entrega sobe a versão em 4 lugares: `js/config.js` (appVersion),
   `js/cloudStore.js` (CloudStore.BUILD), `sw.js` (CACHE_NAME) e `version.json`
   (build, publicado_em e um `resumo_...` novo no topo).
-- Migrations ficam em `database/migration_NN_*.sql` (próxima: 90).
+- Migrations ficam em `database/migration_NN_*.sql` (próxima: 93).
 - Conferir sintaxe com `node --check js/app.js` antes de entregar.
 
 ## Regras do usuário
@@ -294,13 +294,23 @@ partir do branch `main` do GitHub.
   Ajuda extra + motivo por pessoa/mês (`acerto_salvar_extra`, tabela acerto_pessoa_mes).
   Desligado no cadastro e código sem cadastro vão para "Fora do fechamento". Mês fechado
   recusa importação e ajuda extra.
-- Impressão e fechamento (7.12.0, 28/11, migration 89 APLICADA): Imprimir (pessoa, função ou
+- Impressão e fechamento (7.12.0, 28/11, migration 92 APLICADA, aplicada como 89 e renumerada em 30/11): Imprimir (pessoa, função ou
   todos) monta um documento A4 por pessoa num iframe e abre a caixa de impressão (Salvar como
   PDF); salvar sozinho na pasta S: não dá pelo navegador. Fechar o mês (ADMIN/EDITOR) grava o
   resultado de cada pessoa ATIVA em `acerto_fechamentos` (dados jsonb = objeto do cálculo) e
   marca acerto_meses FECHADO; a tela passa a mostrar a foto. Reabrir: só ADMIN, só o último
   mês fechado, com motivo (a foto vai para o acerto_log). Falta: peso devolvido, abas Requisitos
   e Folgas e Faltas no app.
+
+- Folgas e Faltas (7.13.0, 30/11, migration 90 APLICADA): aba do /acerto (decisão do Tiago: abonar e
+  descontar no /acerto, não na aba principal). `js/acertoAusencias.js` = regra do gerador (viagem
+  perdida até a véspera da próxima viagem, folga contada antes, falta em dia de folga = folga, 0 dia).
+  Decisão por item em `acerto_ausencias` (origem FALTA:<id ocorrencias_viagens> / FOLGA:<id
+  escala_folgas>); padrão: falta DESCONTADO, folga = tratamento da Escala. Vale no cálculo a partir do
+  parâmetro AUSENCIAS_APP_DESDE (202612): dias = 30 (motorista admitido no mês: desde a admissão)
+  − dias descontados, ou o ajuste à mão (`acerto_pessoa_mes.dias_manual`); garantido = t do perfil ×
+  dias/30; cada falta descontada +1 em Prazo Rota (e Pontualidade do ajudante). O gerador da planilha
+  não lança mais falta como requisito a partir de dez/26 (`faltasNoAcerto`), só na Folgas-Falta.
 
 ## Custo de gestão (7.1.13, 06/11/2026)
 - Edge Function `sync-custo-gestao` (migration 73) grava a seção `custo_gestao` em
