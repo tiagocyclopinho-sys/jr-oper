@@ -112,7 +112,21 @@
     const out = [];
     for (const p of pessoas.values()) {
       const pf = p.perfilDados, mot = p.funcao === 'MOTORISTA';
-      const req = ((e.requisitos || {})[p.chave] || {});
+      const req0 = ((e.requisitos || {})[p.chave] || {});
+      // Folgas e Faltas do /acerto (a partir de AUSENCIAS_APP_DESDE): falta descontada soma
+      // em Prazo Rota (e Pontualidade, se ajudante); dias = base - dias descontados.
+      const aus = e.ausencias && e.ausencias.ativo ? (e.ausencias.porPessoa[p.chave] || { descontados: 0, faltasDescontadas: 0 }) : null;
+      const req = aus ? { ...req0, req: { ...(req0.req || {}) } } : req0;
+      if (aus && aus.faltasDescontadas) {
+        const somar = (k) => { const v = req.req[k]; req.req[k] = String(v).toUpperCase() === 'N/C' ? v : (Number(v) || 0) + aus.faltasDescontadas; };
+        somar('PRAZO_ROTA'); if (!mot) somar('PONTUALIDADE');
+      }
+      if (aus) {
+        const man = (e.ausencias.diasManual || {})[p.chave];
+        const base = (e.ausencias.base || {})[p.chave] != null ? e.ausencias.base[p.chave] : 30;
+        req.dias = man != null ? Number(man) : Math.max(0, base - aus.descontados);
+        req.garantido_t = (Number(pf.ton_garantida) || 0) * req.dias / 30;
+      }
       const peso_t = p.itens.reduce((s, i) => s + i.t, 0);
       const valor = p.itens.reduce((s, i) => s + i.valor, 0);
       const bonus = mot ? p.itens.reduce((s, i) => s + i.bonus, 0) : 0;
