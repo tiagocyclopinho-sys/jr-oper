@@ -66,6 +66,7 @@
 <header>
   <h1>Devoluções · Painel do SAC</h1>
   <div>
+    <span id="quem" style="margin-right:8px;font-size:.9rem"></span>
     <button id="atualizar" class="oculto" type="button">Atualizar</button>
     <button id="sair" class="oculto" type="button">Sair</button>
   </div>
@@ -74,10 +75,11 @@
 <main>
   <form id="login" class="card login">
     <h2>Entrar</h2>
-    <label for="senha">Senha do painel</label>
+    <p class="sub" style="color:var(--cinza);margin:0 0 4px">Use o mesmo usuário e senha do JR-Oper.</p>
+    <label for="usuario">Usuário (nome ou e-mail do JR-Oper)</label>
+    <input id="usuario" type="text" autocomplete="username">
+    <label for="senha">Senha do JR-Oper</label>
     <input id="senha" type="password" autocomplete="current-password">
-    <label for="atendente">Seu nome</label>
-    <input id="atendente" type="text" autocomplete="name">
     <div style="margin-top:14px"><button class="btn cheio" type="submit">Entrar</button></div>
     <div id="loginErro" class="erro"></div>
   </form>
@@ -130,7 +132,7 @@ const ls = {
   set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
 };
 
-let senha = ss.get("jr_painel_senha") || "";
+let token = ss.get("jr_painel_token") || "";
 let filtro = "abertas";
 let selecionado = null;
 let timer = null;
@@ -142,11 +144,11 @@ async function api(acao, { params = {}, corpo = null } = {}) {
   const q = new URLSearchParams({ acao, ...params });
   const r = await fetch(`${API}?${q}`, {
     method: corpo ? "POST" : "GET",
-    headers: { "x-senha-sac": senha, ...(corpo ? { "content-type": "application/json" } : {}) },
+    headers: { "x-sessao-sac": token, ...(corpo ? { "content-type": "application/json" } : {}) },
     body: corpo ? JSON.stringify(corpo) : undefined,
   });
   const j = await r.json().catch(() => ({ ok: false, erro: "Falha de comunicação." }));
-  if (r.status === 401) { sair(); throw new Error("Senha incorreta."); }
+  if (r.status === 401) { if (acao !== "painel_entrar") sair(); throw new Error(j.erro || "Entre de novo."); }
   if (!j.ok) throw new Error(j.erro || "Erro.");
   return j;
 }
@@ -154,17 +156,20 @@ async function api(acao, { params = {}, corpo = null } = {}) {
 // ---------------------------------------------------------------------------
 // Login
 // ---------------------------------------------------------------------------
-$("atendente").value = ls.get("jr_painel_atendente") || "";
+$("usuario").value = ls.get("jr_painel_usuario") || "";
 $("login").onsubmit = async (e) => {
   e.preventDefault();
   $("loginErro").textContent = "";
-  senha = $("senha").value;
-  const nome = $("atendente").value.trim();
-  if (!nome) { $("loginErro").textContent = "Informe o seu nome."; return; }
+  const login = $("usuario").value.trim();
+  const senha = $("senha").value;
+  if (!login || !senha) { $("loginErro").textContent = "Informe o usuário e a senha do JR-Oper."; return; }
   try {
-    await api("painel_lista", { params: { status: "abertas" } });
-    ss.set("jr_painel_senha", senha);
-    ls.set("jr_painel_atendente", nome);
+    const j = await api("painel_entrar", { corpo: { login, senha } });
+    token = j.token;
+    ss.set("jr_painel_token", token);
+    ss.set("jr_painel_nome", j.nome);
+    ls.set("jr_painel_usuario", login);
+    $("senha").value = "";
     entrar();
   } catch (err) { $("loginErro").textContent = err.message; }
 };
@@ -174,13 +179,16 @@ function entrar() {
   $("app").classList.remove("oculto");
   $("atualizar").classList.remove("oculto");
   $("sair").classList.remove("oculto");
+  $("quem").textContent = ss.get("jr_painel_nome") || "";
   carregarLista();
   clearInterval(timer);
   timer = setInterval(carregarLista, ATUALIZAR_A_CADA_MS);
 }
 
 function sair() {
-  senha = ""; ss.del("jr_painel_senha"); clearInterval(timer);
+  if (token) fetch(`${API}?acao=painel_sair`, { method: "POST", headers: { "x-sessao-sac": token } }).catch(() => {});
+  token = ""; ss.del("jr_painel_token"); ss.del("jr_painel_nome"); clearInterval(timer);
+  $("quem").textContent = "";
   $("app").classList.add("oculto"); $("login").classList.remove("oculto");
   $("atualizar").classList.add("oculto"); $("sair").classList.add("oculto");
   $("senha").value = "";
@@ -370,7 +378,7 @@ function decidir(s, acao) {
     const valor = $("dlgCampo").value.trim();
     $("dlgOk").disabled = true;
     try {
-      await api("painel_status", { corpo: { id: s.id, acao, atendente: ls.get("jr_painel_atendente") || "SAC", [campo]: valor } });
+      await api("painel_status", { corpo: { id: s.id, acao, [campo]: valor } });
       dlg.close();
       await abrir(s.id); carregarLista();
     } catch (err) { $("dlgErro").textContent = err.message; }
@@ -378,7 +386,7 @@ function decidir(s, acao) {
   };
 }
 
-if (senha) entrar();
+if (token) entrar();
 </script>
 </body>
 </html>
