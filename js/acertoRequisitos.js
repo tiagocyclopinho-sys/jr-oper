@@ -13,6 +13,8 @@
  *   Cuidado com pneus . Oc. Operacional com motivo de pneu
  *   Devolucao ......... ERRO MOTORISTA com Desconto Aplicado = SIM (motorista e ajudantes)
  *   Lancamento manual . qualquer requisito (ex.: Acerto de caixa, avisado pelo Financeiro)
+ *   Prazo Rota ........ retorno depois da previsao da Escala + PRAZO_ROTA_TOLERANCIA_H
+ *                       (15 h), motorista e ajudantes; o Victor valida (7.15.0)
  * Faltas (Prazo Rota / Pontualidade) ficam na aba Folgas e Faltas.
  * Padrao: CONTA. O Victor marca ABONA; a decisao fica em acerto_req_decisoes.
  */
@@ -129,6 +131,28 @@
       const p = (s.motorista_id && porId[`MOTORISTA:${s.motorista_id}`]) || achar(s.motorista_nome, 'MOTORISTA');
       add({ chave: `SIN:${s.id}`, requisito: 'SINISTRO', pessoa: p, nomeApp: s.motorista_nome, data: s.data, origem: 'Investigação de Sinistro',
         titulo: `Sinistro ${s.numero || ''}`.trim(), detalhe: [s.responsabilidade != null ? `responsabilidade do motorista: ${s.responsabilidade ? 'sim' : 'não'}` : null, s.status].filter(Boolean).join(' · ') });
+    });
+
+    // ---- Prazo Rota (7.15.0): retorno depois da previsao da Escala + tolerancia
+    // (parametro PRAZO_ROTA_TOLERANCIA_H, 15 h). Motorista e ajudantes da viagem.
+    const tol = Number(e.toleranciaH) > 0 ? Number(e.toleranciaH) : 15;
+    const ms = (iso, hora) => {
+      const d = isoDe(iso); if (!d) return null;
+      const h = String(hora || '').match(/(\d{1,2}):(\d{2})/) || String(iso).match(/T(\d{2}):(\d{2})/);
+      return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), h ? +h[1] : 0, h ? +h[2] : 0);
+    };
+    const dh = (t) => { const x = new Date(t).toISOString(); return `${x.slice(8, 10)}/${x.slice(5, 7)} ${x.slice(11, 16)}`; };
+    (dados.prazo || []).forEach((v) => {
+      const prev = ms(v.previsao), ret = ms(v.data_retorno, v.hora_retorno);
+      if (prev == null || ret == null) return;
+      const atraso = (ret - prev) / 3600000;
+      if (atraso <= tol) return;
+      const equipe = [[achar(v.motorista, 'MOTORISTA'), v.motorista], [achar(v.ajudante, 'AJUDANTE'), v.ajudante], [achar(v.ajudante_2, 'AJUDANTE'), v.ajudante_2]]
+        .filter(([p, n]) => p || valido(n));
+      equipe.forEach(([p, n]) => add({ chave: `PRAZO:${v.linha}:${p ? `${p.funcao}:${p.id}` : nomeN(n)}`, requisito: 'PRAZO_ROTA', pessoa: p, nomeApp: n,
+        data: isoDe(v.data_escala), origem: 'Escala × Controle de Viagens',
+        titulo: `Voltou ${Math.floor(Math.round(atraso * 60) / 60)}h${String(Math.round(atraso * 60) % 60).padStart(2, '0')} depois da previsão · ${limpo(v.rota)}`,
+        detalhe: [`carga ${v.carga || '—'}`, `previsto ${dh(prev)}`, `voltou ${dh(ret)}`, `tolerância ${tol} h`, limpo(v.observacao) || null].filter(Boolean).join(' · ') }));
     });
 
     // ---- Devolucao ERRO MOTORISTA com Desconto Aplicado = SIM
