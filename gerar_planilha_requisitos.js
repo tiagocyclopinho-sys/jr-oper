@@ -466,7 +466,11 @@ async function main() {
       : !o.diasFalta ? `DIAS JA CONTADOS EM OUTRA FALTA OU FOLGA (VIAGEM ${o.viagem.carga})`
       : `${o.diasFalta} DIA(S) - VIAGEM ${o.viagem.carga} DE ${ddmm(o.viagem.iso)} A ${ddmm(retorno)}${proxima && diaMais(proxima, -1) < retorno ? `, SAIU EM OUTRA VIAGEM EM ${ddmm(proxima)}` : ''}`;
   });
-  faltas.filter(o => !o.cobertaPorFolga).forEach(o => {
+  // A partir de dez/2026 (AUSENCIAS_APP_DESDE do /acerto) a falta vira requisito
+  // na aba Folgas e Faltas do /acerto, onde o Victor desconta ou abona: aqui ela
+  // fica so na Folgas-Falta (respaldo), senao contaria duas vezes.
+  const faltasNoAcerto = ano * 100 + mes >= 202612;
+  faltas.filter(o => !o.cobertaPorFolga && !faltasNoAcerto).forEach(o => {
     const compl = [o.obsDias, o.causa].filter(Boolean).join(' - ');
     if (o.funcaoPlanilha !== 'MOTORISTA') add(o.iso, o.funcionario, REQ.pontualidade, 'FALTA DO COLABORADOR, GEROU ATRASO NA PONTUALIDADE', compl);
     add(o.iso, o.funcionario, REQ.prazoRota, o.funcaoPlanilha === 'MOTORISTA' ? 'FALTA DO MOTORISTA NA ROTA' : 'FALTA DO AJUDANTE NA ROTA', compl);
@@ -641,6 +645,7 @@ async function main() {
   console.log(`    Devolucao ............... ${conta(REQ.devolucao)} (${linhasDevConta.length} de ${devs.length} devolucoes ERRO MOTORISTA com Desconto Aplicado = SIM)`);
   console.log(`    Pontualidade ............ ${conta(REQ.pontualidade)}`);
   console.log(`    Prazo Rota (faltas) ..... ${conta(REQ.prazoRota)}`);
+  if (faltasNoAcerto) console.log('    (faltas NAO viram Pontualidade/Prazo Rota aqui: o Victor desconta ou abona na aba Folgas e Faltas do /acerto)');
   faltas.forEach(o => console.log(`      falta ${ddmm(o.iso)} ${nome(o.funcionario)} (${o.funcaoPlanilha}): ${o.obsDias}`));
   console.log(`  Folgas (Escala) .... ${folgasPeriodo.length}, so na Folgas-Falta (sem Prazo Rota/Pontualidade)`);
   folgasPeriodo.forEach(f => console.log(`      folga ${ddmm(f.inicioFolga)} a ${ddmm(f.fimFolga)} ${f.pessoa}: ${f.categoria}, ${diasEntre(f.inicioFolga, f.fimFolga) + 1} dia(s), ${f.tratamento === 'ABONADO' ? 'ABONADO' : 'DESCONTADO'}`));
