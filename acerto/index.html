@@ -458,7 +458,8 @@
     if (!DM || DM.mes !== mes) DM = await rpc('acerto_dados_mes', { p_token: sessao.token, p_mes: mes });
     if (!DQ || DQ.mes !== mes) { DQ = await rpc('acerto_dados_requisitos', { p_token: sessao.token, p_mes: mes }); DQ.mes = mes; }
     const pessoas = [...DM.motoristas.map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))];
-    REQS = window.AcertoRequisitos.montar({ ini: DQ.ini, fim: DQ.fim, dados: DQ, pessoas });
+    const tolP = R.vigente(IDX, 'parametro', 'PRAZO_ROTA_TOLERANCIA_H', mes);
+    REQS = window.AcertoRequisitos.montar({ ini: DQ.ini, fim: DQ.fim, dados: DQ, pessoas, toleranciaH: tolP && tolP.dados ? Number(tolP.dados.valor) : 15 });
     // requisitos para o calculo: toda pessoa ativa entra (zero = OK)
     const out = {};
     [...DM.motoristas.map((p) => ['MOTORISTA', p]), ...DM.ajudantes.map((p) => ['AJUDANTE', p])].forEach(([fn, p]) => {
@@ -484,7 +485,7 @@
     const ativos = [...DM.motoristas.filter((p) => p.ativo !== false).map((p) => ['MOTORISTA', p]), ...DM.ajudantes.filter((p) => p.ativo !== false).map((p) => ['AJUDANTE', p])]
       .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
     $('conteudo').innerHTML = `
-      ${reqAtivo() ? msg('in', `Vale no acerto de ${R.mesTexto(mes)}: cada ocorrência que <b>conta</b> deixa o requisito em NÃO; <b>abona</b> não conta. Faltas (Prazo Rota e Pontualidade) ficam na aba Folgas e Faltas.`)
+      ${reqAtivo() ? msg('in', `Vale no acerto de ${R.mesTexto(mes)}: cada ocorrência que <b>conta</b> deixa o requisito em NÃO; <b>abona</b> não conta. Prazo rota: viagem que voltou depois da previsão da Escala + tolerância (Regras → Parâmetros); confira e abone o que tiver justificativa. Faltas ficam na aba Folgas e Faltas.`)
         : msg('av', `Em ${R.mesTexto(mes)} o acerto usa a planilha importada. Os requisitos do sistema passam a valer a partir de ${R.mesTexto(mesReqParam())}; aqui dá para conferir.`)}
       ${fechadoMes ? msg('ok', 'Mês fechado: as marcações não mudam mais.') : ''}
       ${REQS.pendentesGestor.length ? msg('av', `Devolução ERRO MOTORISTA ainda sem análise do gestor (não entra até o gestor marcar o desconto): ${REQS.pendentesGestor.map(esc).join(', ')}`) : ''}
