@@ -125,6 +125,7 @@
         const man = (e.ausencias.diasManual || {})[p.chave];
         const base = (e.ausencias.base || {})[p.chave] != null ? e.ausencias.base[p.chave] : 30;
         req.dias = man != null ? Number(man) : Math.max(0, base - aus.descontados);
+        req.ausInfo = { base, descontados: aus.descontados, manual: man != null ? Number(man) : null, faltas: aus.faltasDescontadas || 0 };
         req.garantido_t = (Number(pf.ton_garantida) || 0) * req.dias / 30;
       }
       const peso_t = p.itens.reduce((s, i) => s + i.t, 0);
@@ -153,7 +154,7 @@
         cargas: p.itens.filter((i) => i.tipo === 'CARGA').length, compras: p.itens.filter((i) => i.tipo === 'COMPRA').length,
         entregas, peso_t, valor: r2(valor), bonus: r2(bonus), kpis, kpi: r2(kpi), dias: req.dias, garantido_t, falta_t,
         medio: r2(medio), garantido: r2(garantido), bonus_dobro_rotina: mot && falta_t > 0 ? r2(bonus) : 0,
-        ajuda: r2(ajuda), obs: ex.obs || '', total: r2(total), avisos: p.avisos });
+        ajuda: r2(ajuda), obs: ex.obs || '', total: r2(total), avisos: p.avisos, aus: req.ausInfo || null });
     }
     return out.sort((a, b) => a.funcao.localeCompare(b.funcao) || a.nome.localeCompare(b.nome));
   }
