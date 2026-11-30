@@ -72,6 +72,8 @@ JR-Oper (como /banco-horas), com login e senha, para Tiago, Victor Hugo e Paulo 
 - 28/11: sync-acerto (Power BI) + cálculo (js/acertoCalculo.js, 60/71 iguais em nov) + aba
   Acerto do mês (7.11.0, migrations 87 e 88). 7.12.0: impressão e fechar o mês (migration 92).
 - 30/11: aba Folgas e Faltas (7.13.0, migration 90), vale a partir de dez/26. Falta: peso devolvido.
+- 30/11: aba Requisitos sem planilha (7.14.0, migration 93): o sistema monta, o Victor marca Conta/Abona
+  e lança à mão o Acerto de caixa; vale a partir de dez/26.
 
 ## Regras de negócio decididas
 - Desligado no meio do mês não entra no fechamento.

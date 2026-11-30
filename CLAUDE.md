@@ -12,7 +12,7 @@ partir do branch `main` do GitHub.
 - Toda entrega sobe a versão em 4 lugares: `js/config.js` (appVersion),
   `js/cloudStore.js` (CloudStore.BUILD), `sw.js` (CACHE_NAME) e `version.json`
   (build, publicado_em e um `resumo_...` novo no topo).
-- Migrations ficam em `database/migration_NN_*.sql` (próxima: 93).
+- Migrations ficam em `database/migration_NN_*.sql` (próxima: 94).
 - Conferir sintaxe com `node --check js/app.js` antes de entregar.
 
 ## Regras do usuário
@@ -311,6 +311,15 @@ partir do branch `main` do GitHub.
   − dias descontados, ou o ajuste à mão (`acerto_pessoa_mes.dias_manual`); garantido = t do perfil ×
   dias/30; cada falta descontada +1 em Prazo Rota (e Pontualidade do ajudante). O gerador da planilha
   não lança mais falta como requisito a partir de dez/26 (`faltasNoAcerto`), só na Folgas-Falta.
+- Requisitos sem planilha (7.14.0, 30/11, migration 93 APLICADA; decisão do Tiago: tudo dentro do
+  sistema, nada de importar arquivo). `js/acertoRequisitos.js` (UMD, `AcertoRequisitos.montar`) monta as
+  ocorrências com as MESMAS regras do gerador (tools/gerar_planilha_requisitos.js): Manutenção =
+  checklist não iniciado, Fusion, Sinistro (Investigação + condutas), Pneus, Consumo (motor ocioso CCO +
+  rastreador, sem 3/4, isenções), Devolução só com desconto. Dados por `acerto_dados_requisitos`. Chave
+  estável por ocorrência (OCV:id, OCIOSO:<pessoa>, CHECK:, FUSION:, SIN:id, DEV:id:<pessoa>, MANUAL:id);
+  decisão CONTA/ABONA em `acerto_req_decisoes` (padrão CONTA), lançamento à mão (Acerto de caixa etc.) em
+  `acerto_req_manual`. Vale no cálculo a partir do parâmetro REQUISITOS_APP_DESDE (202612); antes, a
+  planilha importada. Nov/26 conferido com o gerador (Fusion 5 x 6: o gerador perdia "SEM  TELEFONE").
 
 ## Custo de gestão (7.1.13, 06/11/2026)
 - Edge Function `sync-custo-gestao` (migration 73) grava a seção `custo_gestao` em
