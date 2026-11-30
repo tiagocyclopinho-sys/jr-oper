@@ -134,7 +134,7 @@
       <nav class="abas" id="abas">
         <button data-aba="acerto" class="on">Acerto do mês</button>
         <button data-aba="regras">Regras</button>
-        <button disabled title="Próxima etapa">Requisitos</button>
+        <button data-aba="requisitos">Requisitos</button>
         <button data-aba="ausencias">Folgas e Faltas</button>
       </nav>
 
@@ -160,6 +160,7 @@
 <script src="/js/acertoRegras.js"></script>
 <script src="/js/acertoCalculo.js"></script>
 <script src="/js/acertoAusencias.js"></script>
+<script src="/js/acertoRequisitos.js"></script>
 <script>
 (function () {
   'use strict';
@@ -305,8 +306,8 @@
     $('avisoMes').innerHTML = aviso;
   }
 
-  $('selMes').onchange = () => { mes = $('selMes').value; DM = null; DA = null; carregar(true); };
-  $('btAtualizar').onclick = () => { DM = null; DA = null; carregar(true); };
+  $('selMes').onchange = () => { mes = $('selMes').value; DM = null; DA = null; DQ = null; carregar(true); };
+  $('btAtualizar').onclick = () => { DM = null; DA = null; DQ = null; carregar(true); };
   $('abas').onclick = (e) => {
     const b = e.target.closest('button[data-aba]'); if (!b) return;
     aba = b.dataset.aba;
@@ -364,6 +365,7 @@
     $('subabas').classList.toggle('esc', aba !== 'regras');
     if (aba === 'acerto') { acertoMes(); return; }
     if (aba === 'ausencias') { ausenciasTab(); return; }
+    if (aba === 'requisitos') { requisitosTab(); return; }
     const f = { perfis, pessoas, rotas, faixas, compras, parametros, historico }[sub];
     $('conteudo').innerHTML = '';
     f();
@@ -442,6 +444,111 @@
     }));
   }
 
+  // ================================================================ REQUISITOS
+  // Montados pelo sistema (js/acertoRequisitos.js, mesmas regras do gerador da
+  // planilha). O Victor marca Conta/Abona e lanca a mao o que nao vem do sistema
+  // (ex.: Acerto de caixa). Vale no calculo a partir de REQUISITOS_APP_DESDE.
+  let DQ = null, REQS = null;
+  let filtroReq = { q: '', funcao: '', requisito: '', so: '' };
+  const reqDesde = () => { const p = R.vigente(IDX, 'parametro', 'REQUISITOS_APP_DESDE', mes); return p && p.dados.valor ? Number(p.dados.valor) : 202612; };
+  const reqAtivo = () => Number(String(mes).replace('-', '')) >= reqDesde();
+  const mesReqParam = () => { const v = String(reqDesde()); return `${v.slice(0, 4)}-${v.slice(4, 6)}`; };
+
+  async function carregarRequisitos() {
+    if (!DM || DM.mes !== mes) DM = await rpc('acerto_dados_mes', { p_token: sessao.token, p_mes: mes });
+    if (!DQ || DQ.mes !== mes) { DQ = await rpc('acerto_dados_requisitos', { p_token: sessao.token, p_mes: mes }); DQ.mes = mes; }
+    const pessoas = [...DM.motoristas.map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))];
+    REQS = window.AcertoRequisitos.montar({ ini: DQ.ini, fim: DQ.fim, dados: DQ, pessoas });
+    // requisitos para o calculo: toda pessoa ativa entra (zero = OK)
+    const out = {};
+    [...DM.motoristas.map((p) => ['MOTORISTA', p]), ...DM.ajudantes.map((p) => ['AJUDANTE', p])].forEach(([fn, p]) => {
+      if (p.ativo === false) return;
+      const c = REQS.porPessoa[`${fn}:${p.id}`] || {};
+      out[`${fn}:${p.id}`] = { req: { MANUTENCAO: 0, PNEUS: 0, SINISTRO: 0, CONSUMO: 0, PRAZO_ROTA: 0, CAIXA: 0, DEVOLUCAO: 0, FUSION: 0, PONTUALIDADE: 0, ...c } };
+    });
+    return out;
+  }
+
+  async function requisitosTab() {
+    $('conteudo').innerHTML = '<p class="mut">Montando os requisitos…</p>';
+    try { await carregarRequisitos(); } catch (e) { $('conteudo').innerHTML = msg('er', 'Não foi possível carregar: ' + esc(textoErro(e))); return; }
+    const RT = window.AcertoRequisitos.ROTULO;
+    const f = filtroReq, q = R.chave(f.q);
+    const fechadoMes = DM.status && DM.status.status === 'FECHADO';
+    const edita = podeEditar() && !fechadoMes;
+    const itens = REQS.itens.filter((i) => (!f.funcao || i.funcao === f.funcao) && (!f.requisito || i.requisito === f.requisito)
+      && (!f.so || (f.so === 'abona' ? i.status === 'ABONA' : f.so === 'conta' ? i.status === 'CONTA' : !i.decidido))
+      && (!q || q.split(' ').every((w) => R.chave(i.nome).includes(w))));
+    const conta = REQS.itens.filter((i) => i.status === 'CONTA').length;
+    const reqs = [...new Set(REQS.itens.map((i) => i.requisito))].sort();
+    const ativos = [...DM.motoristas.filter((p) => p.ativo !== false).map((p) => ['MOTORISTA', p]), ...DM.ajudantes.filter((p) => p.ativo !== false).map((p) => ['AJUDANTE', p])]
+      .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+    $('conteudo').innerHTML = `
+      ${reqAtivo() ? msg('in', `Vale no acerto de ${R.mesTexto(mes)}: cada ocorrência que <b>conta</b> deixa o requisito em NÃO; <b>abona</b> não conta. Faltas (Prazo Rota e Pontualidade) ficam na aba Folgas e Faltas.`)
+        : msg('av', `Em ${R.mesTexto(mes)} o acerto usa a planilha importada. Os requisitos do sistema passam a valer a partir de ${R.mesTexto(mesReqParam())}; aqui dá para conferir.`)}
+      ${fechadoMes ? msg('ok', 'Mês fechado: as marcações não mudam mais.') : ''}
+      ${REQS.pendentesGestor.length ? msg('av', `Devolução ERRO MOTORISTA ainda sem análise do gestor (não entra até o gestor marcar o desconto): ${REQS.pendentesGestor.map(esc).join(', ')}`) : ''}
+      <div class="cartoes" style="margin-top:10px">
+        <div class="cartao"><small>Ocorrências</small><b>${REQS.itens.length}</b><small>${conta} contam · ${REQS.itens.length - conta} abonadas</small></div>
+        ${reqs.map((k) => `<div class="cartao"><small>${RT[k] || k}</small><b>${REQS.itens.filter((i) => i.requisito === k && i.status === 'CONTA').length}</b><small>de ${REQS.itens.filter((i) => i.requisito === k).length}</small></div>`).join('')}
+      </div>
+      <div class="filtros">
+        <select id="frF"><option value="">Motoristas e ajudantes</option><option value="MOTORISTA" ${f.funcao === 'MOTORISTA' ? 'selected' : ''}>Motoristas</option><option value="AJUDANTE" ${f.funcao === 'AJUDANTE' ? 'selected' : ''}>Ajudantes</option></select>
+        <select id="frR"><option value="">Todos os requisitos</option>${Object.entries(RT).map(([k, t]) => `<option value="${k}" ${f.requisito === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <select id="frS"><option value="">Todas</option><option value="conta" ${f.so === 'conta' ? 'selected' : ''}>Só as que contam</option><option value="abona" ${f.so === 'abona' ? 'selected' : ''}>Só abonadas</option><option value="padrao" ${f.so === 'padrao' ? 'selected' : ''}>Ainda não analisadas</option></select>
+        <input id="frQ" placeholder="Buscar nome" value="${esc(f.q)}">
+        ${edita ? '<button class="btn pri peq" id="btLancar" style="margin-left:auto">Lançar ocorrência</button>' : ''}
+      </div>
+      <div class="rola"><table class="tab"><thead><tr><th>Pessoa</th><th>Requisito</th><th>Ocorrência</th><th>Data</th><th>Situação</th></tr></thead><tbody>
+      ${itens.map((i) => `<tr><td><b>${esc(i.nome)}</b><div class="mut">${i.funcao ? (i.funcao === 'MOTORISTA' ? 'motorista' : 'ajudante') : '<span class="chip a">sem cadastro</span>'}</div></td>
+        <td>${RT[i.requisito] || i.requisito}</td>
+        <td>${esc(i.titulo)}<div class="mut">${esc(i.origem)}${i.detalhe ? ' · ' + esc(i.detalhe) : ''}</div></td>
+        <td>${diaBr(i.data)}</td>
+        <td style="white-space:nowrap">${edita && i.funcao
+          ? `<button class="btn peq ${i.status === 'CONTA' ? 'verm' : 'sec'}" data-c="${esc(i.chave)}" data-s="CONTA">Conta</button>
+             <button class="btn peq ${i.status === 'ABONA' ? 'pri' : 'sec'}" data-c="${esc(i.chave)}" data-s="ABONA">Abona</button>
+             ${i.manualId ? `<button class="btn lnk peq" data-apagar="${i.manualId}">apagar</button>` : ''}`
+          : `<span class="chip ${i.status === 'ABONA' ? 'v' : 'r'}">${i.status === 'ABONA' ? 'abonada' : 'conta'}</span>`}
+          <div class="mut">${i.decidido ? `${esc(i.alterado_por || '')} ${dataHora(i.alterado_em)}` : 'padrão'}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nenhuma ocorrência.</td></tr>'}
+      </tbody></table></div>`;
+    $('frF').onchange = (e) => { f.funcao = e.target.value; requisitosTab(); };
+    $('frR').onchange = (e) => { f.requisito = e.target.value; requisitosTab(); };
+    $('frS').onchange = (e) => { f.so = e.target.value; requisitosTab(); };
+    $('frQ').oninput = (e) => { f.q = e.target.value; const pos = e.target.selectionStart; requisitosTab().then(() => { const i = $('frQ'); i.focus(); i.setSelectionRange(pos, pos); }); };
+    $('conteudo').querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {
+      const it = REQS.itens.find((x) => x.chave === b.dataset.c);
+      b.disabled = true;
+      try {
+        await rpc('acerto_salvar_req', { p_token: sessao.token, p_mes: mes, p_chave: it.chave, p_funcao: it.funcao, p_pessoa_id: it.pessoa_id, p_requisito: it.requisito, p_status: b.dataset.s, p_obs: null });
+        DQ = null; await requisitosTab(); toast(`${it.nome}: ${b.dataset.s === 'ABONA' ? 'abonada' : 'conta'}.`);
+      } catch (e) { alert(textoErro(e)); b.disabled = false; }
+    }));
+    $('conteudo').querySelectorAll('[data-apagar]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('Apagar este lançamento?')) return;
+      try { await rpc('acerto_apagar_req_manual', { p_token: sessao.token, p_id: Number(b.dataset.apagar) }); DQ = null; await requisitosTab(); toast('Lançamento apagado.'); }
+      catch (e) { alert(textoErro(e)); }
+    }));
+    if ($('btLancar')) $('btLancar').onclick = () => abrirModal(`
+      <h2>Lançar ocorrência</h2>
+      <p class="mut" style="margin-top:-4px">Para o que não vem do sistema: Acerto de caixa (o Financeiro avisa), atraso na entrega, pneu fora da Oc. Operacional etc. Entra como "conta".</p>
+      <label class="f">Pessoa</label><select id="lnP"><option value="">— escolha —</option>${ativos.map(([fn, p]) => `<option value="${fn}:${p.id}">${esc(p.nome)} (${fn === 'MOTORISTA' ? 'motorista' : 'ajudante'})</option>`).join('')}</select>
+      <div class="cols" style="display:grid;grid-template-columns:1fr 160px;gap:8px">
+        <div><label class="f">Requisito</label><select id="lnR">${Object.entries(RT).map(([k, t]) => `<option value="${k}" ${k === 'CAIXA' ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="f">Data</label><input id="lnD" type="date" max="${DQ.fim}" min="${DQ.ini}"></div>
+      </div>
+      <label class="f">Descrição</label><input id="lnT" placeholder="Ex.: diferença no acerto de caixa da carga 45123, avisado pelo Financeiro">
+      <div class="acoes"><button class="btn pri" id="lnS">Lançar</button><button class="btn sec" data-fechar>Cancelar</button></div><div id="lnM"></div>`, () => {
+      $('lnS').onclick = async () => {
+        const [fn, id] = String($('lnP').value).split(':');
+        if (!fn || !$('lnT').value.trim()) { $('lnM').innerHTML = msg('er', 'Escolha a pessoa e escreva a descrição.'); return; }
+        try {
+          await rpc('acerto_lancar_req', { p_token: sessao.token, p_mes: mes, p_funcao: fn, p_pessoa_id: Number(id), p_requisito: $('lnR').value, p_data: $('lnD').value || null, p_descricao: $('lnT').value });
+          fecharModal(); DQ = null; await requisitosTab(); toast('Ocorrência lançada.');
+        } catch (e) { $('lnM').innerHTML = msg('er', esc(textoErro(e))); }
+      };
+    });
+  }
+
   async function acertoMes() {
     if (!DM || DM.mes !== mes) {
       $('conteudo').innerHTML = '<p class="mut">Calculando…</p>';
@@ -451,7 +558,11 @@
     const nomes = {}, cad = {};
     DM.motoristas.forEach((p) => { nomes['MOTORISTA:' + p.id] = p.nome; cad['MOTORISTA:' + p.id] = p; });
     DM.ajudantes.forEach((p) => { nomes['AJUDANTE:' + p.id] = p.nome; cad['AJUDANTE:' + p.id] = p; });
-    const requisitos = {}; DM.requisitos.forEach((r) => (requisitos[`${r.funcao}:${r.pessoa_id}`] = { req: r.req, dias: r.dias, garantido_t: r.garantido_t }));
+    let requisitos = {}; DM.requisitos.forEach((r) => (requisitos[`${r.funcao}:${r.pessoa_id}`] = { req: r.req, dias: r.dias, garantido_t: r.garantido_t }));
+    if (reqAtivo()) {
+      try { requisitos = await carregarRequisitos(); }
+      catch (e) { $('conteudo').innerHTML = msg('er', 'Não foi possível montar os requisitos: ' + esc(textoErro(e))); return; }
+    }
     const extras = {}; DM.extras.forEach((x) => (extras[`${x.funcao}:${x.pessoa_id}`] = { ajuda: x.ajuda, obs: x.obs }));
     let ausencias = null;
     if (ausAtivo()) {
@@ -480,7 +591,7 @@
         <div class="cartao"><small>Power BI</small><b style="font-size:14px">${DM.sync ? dataHora(DM.sync.em) : '—'}</b><small>${DM.sync && DM.sync.status !== 'ok' ? 'última leitura com erro' : 'atualiza 06h30 e 13h30'}${DM.sem_faturar ? ` · ${DM.sem_faturar} carga(s) sem faturar fora` : ''}</small></div>
       </div>
       ${fechado ? msg('ok', `<b>Mês fechado</b> em ${dataHora(fechado.fechado_em)} por ${esc(fechado.fechado_por || '—')}. Os valores abaixo são a foto do fechamento e não mudam mais.${D.usuario.papel === 'ADMIN' ? ' <button class="btn lnk peq" id="btReabrir">Reabrir</button>' : ''}`) : ''}
-      ${fechado ? '' : temReq ? msg('in', `Requisitos: planilha <b>${esc(imp.arquivo || '')}</b>, importada por ${esc(imp.importado_por || '—')} em ${dataHora(imp.importado_em)} (${DM.requisitos.length} pessoas).
+      ${fechado ? '' : reqAtivo() ? msg('in', `Requisitos montados pelo sistema: ${REQS.itens.filter((i) => i.status === 'CONTA').length} ocorrência(s) contando, ${REQS.itens.filter((i) => i.status === 'ABONA').length} abonada(s). Confira e abone na aba <b>Requisitos</b>.`) : temReq ? msg('in', `Requisitos: planilha <b>${esc(imp.arquivo || '')}</b>, importada por ${esc(imp.importado_por || '—')} em ${dataHora(imp.importado_em)} (${DM.requisitos.length} pessoas).
           ${podeEditar() ? ' <button class="btn lnk peq" id="btImportar">Importar de novo</button>' : ''}`)
         : msg('av', `<b>Falta a planilha de Requisitos de ${R.mesTexto(mes)}.</b> Sem ela os requisitos saem como OK e o garantido usa o do perfil (sem os dias).
           ${podeEditar() ? ' <button class="btn pri peq" id="btImportar" style="margin-left:8px">Importar planilha</button>' : ''}`)}
@@ -647,7 +758,8 @@
     const ativos = RES.filter((r) => r.situacao === 'ATIVO');
     const soma = ativos.reduce((s, r) => s + r.total, 0);
     const avisos = [];
-    if (!DM.requisitos.length) avisos.push('A planilha de Requisitos do mês NÃO foi importada (requisitos saem todos OK).');
+    if (!reqAtivo() && !DM.requisitos.length) avisos.push('A planilha de Requisitos do mês NÃO foi importada (requisitos saem todos OK).');
+    if (reqAtivo() && REQS && !REQS.itens.some((i) => i.decidido)) avisos.push('Nenhuma ocorrência foi analisada na aba Requisitos (todas contam).');
     const comAviso = ativos.filter((r) => r.avisos.length).length;
     if (comAviso) avisos.push(`${comAviso} pessoa(s) com aviso (ver na lista).`);
     if (!DM.extras.length) avisos.push('Nenhuma ajuda extra lançada no mês.');
