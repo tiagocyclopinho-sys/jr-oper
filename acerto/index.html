@@ -135,7 +135,7 @@
         <button data-aba="acerto" class="on">Acerto do mês</button>
         <button data-aba="regras">Regras</button>
         <button disabled title="Próxima etapa">Requisitos</button>
-        <button disabled title="Próxima etapa">Folgas e Faltas</button>
+        <button data-aba="ausencias">Folgas e Faltas</button>
       </nav>
 
       <nav class="abas sub esc" id="subabas">
@@ -159,6 +159,7 @@
 <script src="/js/config.js"></script>
 <script src="/js/acertoRegras.js"></script>
 <script src="/js/acertoCalculo.js"></script>
+<script src="/js/acertoAusencias.js"></script>
 <script>
 (function () {
   'use strict';
@@ -304,8 +305,8 @@
     $('avisoMes').innerHTML = aviso;
   }
 
-  $('selMes').onchange = () => { mes = $('selMes').value; DM = null; carregar(true); };
-  $('btAtualizar').onclick = () => { DM = null; carregar(true); };
+  $('selMes').onchange = () => { mes = $('selMes').value; DM = null; DA = null; carregar(true); };
+  $('btAtualizar').onclick = () => { DM = null; DA = null; carregar(true); };
   $('abas').onclick = (e) => {
     const b = e.target.closest('button[data-aba]'); if (!b) return;
     aba = b.dataset.aba;
@@ -362,6 +363,7 @@
   function desenhar() {
     $('subabas').classList.toggle('esc', aba !== 'regras');
     if (aba === 'acerto') { acertoMes(); return; }
+    if (aba === 'ausencias') { ausenciasTab(); return; }
     const f = { perfis, pessoas, rotas, faixas, compras, parametros, historico }[sub];
     $('conteudo').innerHTML = '';
     f();
@@ -375,6 +377,71 @@
   const t3 = (x) => num(x, 2);
   let RES = [];
 
+  // ================================================================ FOLGAS E FALTAS
+  // Faltas (Oc. Operacional) e folgas (Escala) do mes, com os dias pela regra do
+  // gerador (js/acertoAusencias.js). O Victor marca Descontar/Abonar aqui; a partir
+  // de AUSENCIAS_APP_DESDE isso define os dias, o garantido e Prazo Rota/Pontualidade.
+  let DA = null, AUS = null;
+  let filtroAus = { q: '', funcao: '' };
+  const ausDesde = () => { const p = R.vigente(IDX, 'parametro', 'AUSENCIAS_APP_DESDE', mes); return p && p.dados.valor ? Number(p.dados.valor) : 202612; };
+  const ausAtivo = () => Number(String(mes).replace('-', '')) >= ausDesde();
+  const mesDoParam = () => { const v = String(ausDesde()); return `${v.slice(0, 4)}-${v.slice(4, 6)}`; };
+
+  async function carregarAusencias() {
+    if (!DM || DM.mes !== mes) DM = await rpc('acerto_dados_mes', { p_token: sessao.token, p_mes: mes });
+    if (!DA || DA.mes !== mes) { DA = await rpc('acerto_dados_ausencias', { p_token: sessao.token, p_mes: mes }); DA.mes = mes; }
+    const pessoas = [...DM.motoristas.map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))];
+    AUS = window.AcertoAusencias.calcular({ ini: DA.ini, fim: DA.fim, faltas: DA.faltas, folgas: DA.folgas, viagens: DA.viagens, pessoas, decisoes: DA.decisoes });
+    const diasManual = {}; DA.dias_manual.forEach((d) => (diasManual[`${d.funcao}:${d.pessoa_id}`] = d.dias));
+    const base = {};
+    DA.admissoes.forEach((a) => { if (a.data_admissao >= DA.ini && a.data_admissao <= DA.fim) base['MOTORISTA:' + a.id] = Math.min(30, Math.round((Date.parse(DA.fim) - Date.parse(a.data_admissao)) / 86400000) + 1); });
+    return { ativo: true, porPessoa: AUS.porPessoa, diasManual, base };
+  }
+
+  async function ausenciasTab() {
+    $('conteudo').innerHTML = '<p class="mut">Carregando…</p>';
+    try { await carregarAusencias(); } catch (e) { $('conteudo').innerHTML = msg('er', 'Não foi possível carregar: ' + esc(textoErro(e))); return; }
+    const f = filtroAus, q = R.chave(f.q);
+    const itens = AUS.itens.filter((i) => (!f.funcao || i.funcao === f.funcao) && (!q || q.split(' ').every((w) => R.chave(i.nome).includes(w))));
+    const desc = AUS.itens.filter((i) => i.status === 'DESCONTADO').reduce((s, i) => s + i.dias, 0);
+    const fechadoMes = DM.status && DM.status.status === 'FECHADO';
+    $('conteudo').innerHTML = `
+      ${ausAtivo() ? msg('in', `Vale no acerto de ${R.mesTexto(mes)}: os dias <b>descontados</b> saem dos dias do mês (garantido proporcional) e cada <b>falta descontada</b> conta em Prazo Rota (e em Pontualidade, se ajudante). Abonado não desconta nada.`)
+        : msg('av', `Em ${R.mesTexto(mes)} o acerto ainda usa os dias e os requisitos da planilha. Esta aba passa a valer a partir de ${R.mesTexto(mesDoParam())}; aqui dá para conferir e marcar.`)}
+      ${fechadoMes ? msg('ok', 'Mês fechado: as marcações não mudam mais.') : ''}
+      <div class="cartoes" style="margin-top:10px">
+        <div class="cartao"><small>Faltas</small><b>${AUS.itens.filter((i) => i.tipo === 'FALTA').length}</b><small>Oc. Operacional</small></div>
+        <div class="cartao"><small>Folgas</small><b>${AUS.itens.filter((i) => i.tipo === 'FOLGA').length}</b><small>Escala</small></div>
+        <div class="cartao"><small>Dias descontados</small><b>${desc}</b><small>${AUS.itens.filter((i) => !i.decidido).length} ainda no padrão</small></div>
+        ${AUS.soltos.length ? `<div class="cartao"><small>Sem cadastro</small><b>${AUS.soltos.length}</b><small>nome não achado</small></div>` : ''}
+      </div>
+      <div class="filtros">
+        <select id="fsF"><option value="">Motoristas e ajudantes</option><option value="MOTORISTA" ${f.funcao === 'MOTORISTA' ? 'selected' : ''}>Motoristas</option><option value="AJUDANTE" ${f.funcao === 'AJUDANTE' ? 'selected' : ''}>Ajudantes</option></select>
+        <input id="fsQ" placeholder="Buscar nome" value="${esc(f.q)}">
+      </div>
+      <div class="rola"><table class="tab"><thead><tr><th>Pessoa</th><th>Tipo</th><th>Período</th><th class="n">Dias</th><th>Detalhe</th><th>Situação</th></tr></thead><tbody>
+      ${itens.map((i) => `<tr><td><b>${esc(i.nome)}</b><div class="mut">${i.funcao ? (i.funcao === 'MOTORISTA' ? 'motorista' : 'ajudante') : '<span class="chip a">sem cadastro</span>'}</div></td>
+        <td>${i.tipo === 'FALTA' ? '<span class="chip r">falta</span>' : '<span class="chip b">folga</span>'}<div class="mut">${esc(i.categoria)}</div></td>
+        <td>${diaBr(i.inicio || i.data)}${i.fim && i.fim !== i.inicio ? ' a ' + diaBr(i.fim) : ''}</td><td class="n"><b>${i.dias}</b></td>
+        <td class="mut" style="max-width:340px">${esc(i.detalhe)}</td>
+        <td style="white-space:nowrap">${podeEditar() && !fechadoMes && i.funcao && !i.coberta
+          ? `<button class="btn peq ${i.status === 'DESCONTADO' ? 'verm' : 'sec'}" data-o="${esc(i.origem)}" data-s="DESCONTADO">Descontar</button>
+             <button class="btn peq ${i.status === 'ABONADO' ? 'pri' : 'sec'}" data-o="${esc(i.origem)}" data-s="ABONADO">Abonar</button>`
+          : `<span class="chip ${i.coberta ? 's' : i.status === 'ABONADO' ? 'v' : 'r'}">${i.coberta ? 'coberta pela folga' : i.status === 'ABONADO' ? 'abonado' : 'descontado'}</span>`}
+          <div class="mut">${i.decidido ? `${esc(i.alterado_por || '')} ${dataHora(i.alterado_em)}` : 'padrão'}</div></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Nenhuma falta ou folga no mês.</td></tr>'}
+      </tbody></table></div>`;
+    $('fsF').onchange = (e) => { f.funcao = e.target.value; ausenciasTab(); };
+    $('fsQ').oninput = (e) => { f.q = e.target.value; const pos = e.target.selectionStart; ausenciasTab().then(() => { const i = $('fsQ'); i.focus(); i.setSelectionRange(pos, pos); }); };
+    $('conteudo').querySelectorAll('[data-o]').forEach((b) => (b.onclick = async () => {
+      const it = AUS.itens.find((x) => x.origem === b.dataset.o);
+      b.disabled = true;
+      try {
+        await rpc('acerto_salvar_ausencia', { p_token: sessao.token, p_mes: mes, p_origem: it.origem, p_funcao: it.funcao, p_pessoa_id: it.pessoa_id, p_status: b.dataset.s, p_obs: null });
+        DA = null; await ausenciasTab(); toast(`${it.nome}: ${b.dataset.s === 'ABONADO' ? 'abonado' : 'descontado'}.`);
+      } catch (e) { alert(textoErro(e)); b.disabled = false; }
+    }));
+  }
+
   async function acertoMes() {
     if (!DM || DM.mes !== mes) {
       $('conteudo').innerHTML = '<p class="mut">Calculando…</p>';
@@ -386,7 +453,12 @@
     DM.ajudantes.forEach((p) => { nomes['AJUDANTE:' + p.id] = p.nome; cad['AJUDANTE:' + p.id] = p; });
     const requisitos = {}; DM.requisitos.forEach((r) => (requisitos[`${r.funcao}:${r.pessoa_id}`] = { req: r.req, dias: r.dias, garantido_t: r.garantido_t }));
     const extras = {}; DM.extras.forEach((x) => (extras[`${x.funcao}:${x.pessoa_id}`] = { ajuda: x.ajuda, obs: x.obs }));
-    RES = window.AcertoCalculo.calcular({ R, idx: IDX, mes, cargas: DM.cargas, compras: DM.compras, nomes, requisitos, extras });
+    let ausencias = null;
+    if (ausAtivo()) {
+      try { ausencias = await carregarAusencias(); }
+      catch (e) { $('conteudo').innerHTML = msg('er', 'Não foi possível carregar Folgas e Faltas: ' + esc(textoErro(e))); return; }
+    }
+    RES = window.AcertoCalculo.calcular({ R, idx: IDX, mes, cargas: DM.cargas, compras: DM.compras, nomes, requisitos, extras, ausencias });
     RES.forEach((r) => { const c = cad[r.chave]; r.situacao = !c ? 'SEM_CADASTRO' : c.ativo === false ? 'DESLIGADO' : 'ATIVO'; });
     // mes fechado: vale a foto gravada no fechamento, nao o calculo de hoje
     const fechado = DM.status && DM.status.status === 'FECHADO' && Array.isArray(DM.fechamento) ? DM.status : null;
@@ -476,6 +548,8 @@
       <p style="margin:0">${r.falta_t > 0
         ? `Garantido ${t3(r.garantido_t)} t − peso ${t3(r.peso_t)} t = faltou <b>${t3(r.falta_t)} t</b> × R$/t médio ${brl(r.medio)} = <b>${brl(r.garantido)}</b>.`
         : `Passou do garantido (${t3(r.peso_t)} t de ${t3(r.garantido_t)} t): nada a completar.`}</p>
+      ${r.aus ? `<p style="margin:6px 0 0">Dias no mês: <b>${num(r.dias)}</b> ${r.aus.manual != null ? '(ajustado à mão)' : `= ${r.aus.base} − ${r.aus.descontados} descontado(s) em Folgas e Faltas`}${r.aus.faltas ? ` · ${r.aus.faltas} falta(s) descontada(s) em Prazo Rota` : ''}.</p>
+        ${podeEditar() ? `<div style="display:flex;gap:8px;align-items:end;margin-top:6px"><div><label class="f">Ajustar dias</label><input id="diV" class="n" style="width:90px" value="${r.aus.manual != null ? valIn(r.aus.manual) : ''}" placeholder="${num(r.dias)}"></div><button class="btn sec peq" id="diS">Salvar dias</button>${r.aus.manual != null ? '<button class="btn lnk peq" id="diL">voltar ao automático</button>' : ''}</div><div id="diM"></div>` : ''}` : ''}
       ${r.bonus_dobro_rotina ? `<p class="mut" style="margin:4px 0 0">A rotina 8003 somaria o bônus de novo aqui (R$ ${num(r.bonus_dobro_rotina)} a mais). O sistema não soma: em confirmação com o Victor.</p>` : ''}
       <h3>Ajuda extra</h3>
       ${podeEditar() ? `<div class="cols" style="display:grid;grid-template-columns:160px 1fr auto;gap:8px;align-items:end">
@@ -491,6 +565,12 @@
       </tbody></table></div>`, () => {
       $('modalCorpo').classList.add('largo');
       $('btImprUm').onclick = () => imprimirAcertos([r]);
+      const salvarDias = async (v) => {
+        try { await rpc('acerto_salvar_dias', { p_token: sessao.token, p_mes: mes, p_funcao: r.funcao, p_pessoa_id: r.id, p_dias: v }); DA = null; fecharModal(); await acertoMes(); toast('Dias salvos.'); detalheAcerto(ch); }
+        catch (e) { $('diM').innerHTML = msg('er', esc(textoErro(e))); }
+      };
+      if ($('diS')) $('diS').onclick = () => { const v = lerNum($('diV').value); if (v == null || Number.isNaN(v) || v < 0 || v > 31) { $('diM').innerHTML = msg('er', 'Informe de 0 a 31.'); return; } salvarDias(v); };
+      if ($('diL')) $('diL').onclick = () => salvarDias(null);
       if (!$('ajS')) return;
       $('ajS').onclick = async () => {
         const v = lerNum($('ajV').value);
