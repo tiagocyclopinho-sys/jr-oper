@@ -15334,7 +15334,7 @@ function handleNovaViagemSubmit(e) {
     // O ajudante vai junto: a viagem acabou de dizer quem estava nela. Aqui e
     // so um, porque a tela de cadastro nao tem o segundo campo — ele e coisa
     // da edicao, como decidido no plano da v6.6.0.
-    abrirModalNovaReentrega({ carga, rota, motorista, ajudante, placa, data: data_saida });
+    abrirReentregaDaViagem({ carga, rota, motorista, ajudante, placa, data: data_saida });
   }
 }
 
@@ -15615,11 +15615,45 @@ function handleSalvarEdicaoViagem(e, id) {
   if (status_viagem === 'REENTREGA') {
     // A equipe inteira vai junto — a reentrega e a mesma carga. Sem isto, quem
     // abre a reentrega por este caminho teria de escolher os nomes de novo.
-    abrirModalNovaReentrega({ carga, rota, motorista, ajudante, ajudante_2, placa, data: data_saida });
+    abrirReentregaDaViagem({ carga, rota, motorista, ajudante, ajudante_2, placa, data: data_saida });
   }
 }
 
 // ===== FUNÇÕES AUXILIARES, MODAIS E CRUD DO MÓDULO DE REENTREGAS =====
+
+// TRAVA DE REENTREGA DUPLICADA (7.16.2). O Lucas lança a reentrega à noite; de
+// manhã o Breno muda a viagem para REENTREGA, o app abria sozinho o cadastro e
+// ele salvava uma segunda (cargas 44075, 45366, 45631, 45714, 45718). Procura
+// reentrega ativa (não apagada nem cancelada) da mesma carga e data.
+function reentregaJaLancada(carga, data) {
+  const num = String(carga || '').trim().toUpperCase();
+  if (!num || !data) return null;
+  return (db.data.reentregas || []).find(r =>
+    !r.is_deleted &&
+    String(r.status || '').toUpperCase() !== 'CANCELADA' &&
+    String(r.carga_numero || '').trim().toUpperCase() === num &&
+    String(r.data || '').slice(0, 10) === String(data).slice(0, 10)
+  ) || null;
+}
+
+function descreverReentregaExistente(r) {
+  const quando = r.criado_em ? String(r.criado_em).replace('T', ' ').slice(0, 16) : '';
+  const d = String(r.data || '').slice(0, 10).split('-');
+  const dataBR = d.length === 3 ? `${d[2]}/${d[1]}/${d[0]}` : (r.data || '');
+  return `carga ${r.carga_numero} de ${dataBR}` +
+    (r.criado_por ? `, lançada por ${r.criado_por}` : '') + (quando ? ` em ${quando}` : '') +
+    ` (status ${r.status || 'PENDENTE'})`;
+}
+
+// Caminho da viagem: se a reentrega já existe, não abre o cadastro.
+function abrirReentregaDaViagem(dados) {
+  const existente = reentregaJaLancada(dados.carga, dados.data);
+  if (existente) {
+    alert(`ℹ️ A reentrega desta viagem já está registrada (${descreverReentregaExistente(existente)}).\n\nNão é preciso lançar de novo.`);
+    return;
+  }
+  abrirModalNovaReentrega(dados);
+}
 
 function autoCalcReentrega(prefix = 'md-re') {
   const saiuEl = document.getElementById(`${prefix}-ent-saiu`);
@@ -15960,6 +15994,12 @@ function handleSalvarNovaReentregaModal(e) {
     motivo: document.getElementById('md-re-motivo').value,
     status: document.getElementById('md-re-status').value || 'PENDENTE'
   };
+
+  // Trava 7.16.2: também no botão "Nova Reentrega" (carga 44728 teve 3 em 2 min).
+  const existente = reentregaJaLancada(reentrega.carga_numero, reentrega.data);
+  if (existente && !confirm(`⚠️ Já existe reentrega desta carga nesta data:\n${descreverReentregaExistente(existente)}.\n\nRegistrar OUTRA mesmo assim?`)) {
+    return;
+  }
 
   db.addReentrega(reentrega);
   closeModal();
