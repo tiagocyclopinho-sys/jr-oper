@@ -334,7 +334,10 @@ partir do branch `main` do GitHub.
   (parâmetro CODIGO_TERCEIROS; nov/26 = 90 cargas). Novato sem código no WinThor fica fora, mas a tela
   avisa quem viajou no Controle de Viagens sem carga no WinThor (`AcertoRequisitos.semCargaWinthor`;
   `acerto_dados_requisitos.viagens` passou a mandar ajudante/ajudante_2). Nov/26 apontaria Célio, Edson
-  Arruda e Fagno (carga no código de outro). Gean (554) e Rodrigo Ferreira (555) já têm código desde 30/11.
+  Arruda (carga no código de outro). Gean (554) e Rodrigo Ferreira (555) já têm código desde 30/11.
+  O aviso mostra com quem cada carga está no WinThor. Célio (40) e Fagno (90) são carreteiros e aparecem como
+  motorista do TRANSBORDO (codmot_transb), por isso não caem no aviso. "EDSON ARRUDA" (id 7, não é motorista)
+  é escolhido por engano no lugar de EDSON VELOSO MENDES (439) no Controle de Viagens (out/26: 44781, 44798, 44930).
 
 ## Custo de gestão (7.1.13, 06/11/2026)
 - Edge Function `sync-custo-gestao` (migration 73) grava a seção `custo_gestao` em
