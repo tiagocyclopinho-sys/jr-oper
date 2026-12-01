@@ -12,7 +12,7 @@ partir do branch `main` do GitHub.
 - Toda entrega sobe a versão em 4 lugares: `js/config.js` (appVersion),
   `js/cloudStore.js` (CloudStore.BUILD), `sw.js` (CACHE_NAME) e `version.json`
   (build, publicado_em e um `resumo_...` novo no topo).
-- Migrations ficam em `database/migration_NN_*.sql` (próxima: 95).
+- Migrations ficam em `database/migration_NN_*.sql` (próxima: 96).
 - Conferir sintaxe com `node --check js/app.js` antes de entregar.
 
 ## Regras do usuário
@@ -326,7 +326,15 @@ partir do branch `main` do GitHub.
   (data_retorno + hora_retorno) > previsão + PRAZO_ROTA_TOLERANCIA_H (15 h); vale para motorista e
   ajudantes; chave PRAZO:<linha>:<pessoa>; padrão CONTA, o Victor abona. Nov/26: 24 de 292 viagens.
 - Decisões de 30/11: peso devolvido NÃO é descontado do peso; painel de divergências JR-Oper × Power BI
-  NÃO entra. Bônus em dobro da 8003 segue com o Victor (o /acerto não paga, só mostra o aviso).
+  NÃO entra.
+- Decisões de 01/12 (7.16.0, migration 95 APLICADA): bônus em dobro da 8003 era erro e fica CORRIGIDO (o
+  /acerto não soma o bônus de novo no garantido; injusto com quem bate a garantia). Prazo rota do ajudante
+  = mesma regra do motorista (atraso + falta); Pontualidade do ajudante só por falta dele. Código 89 do
+  WinThor = TERCEIROS (cliente retira na porta): a carga não vai para ninguém, sai antes do cálculo
+  (parâmetro CODIGO_TERCEIROS; nov/26 = 90 cargas). Novato sem código no WinThor fica fora, mas a tela
+  avisa quem viajou no Controle de Viagens sem carga no WinThor (`AcertoRequisitos.semCargaWinthor`;
+  `acerto_dados_requisitos.viagens` passou a mandar ajudante/ajudante_2). Nov/26 apontaria Célio, Edson
+  Arruda e Fagno (carga no código de outro). Gean (554) e Rodrigo Ferreira (555) já têm código desde 30/11.
 
 ## Custo de gestão (7.1.13, 06/11/2026)
 - Edge Function `sync-custo-gestao` (migration 73) grava a seção `custo_gestao` em

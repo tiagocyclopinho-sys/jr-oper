@@ -76,6 +76,8 @@ JR-Oper (como /banco-horas), com login e senha, para Tiago, Victor Hugo e Paulo 
   e lança à mão o Acerto de caixa; vale a partir de dez/26.
 - 30/11: Prazo Rota automático (7.15.0, migration 94): previsão da Escala + 15 h, o Victor valida.
   Fora do escopo (Tiago, 30/11): desconto do peso devolvido e painel de divergências no mês.
+- 01/12: 7.16.0 (migration 95): Terceiros (código 89) fora do acerto, aviso de quem viajou sem carga no
+  WinThor (novatos), bônus em dobro da 8003 corrigido (não paga).
 
 ## Regras de negócio decididas
 - Desligado no meio do mês não entra no fechamento.
