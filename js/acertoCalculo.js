@@ -18,8 +18,8 @@
  *   requisitos: pago quando o perfil tem o requisito e a planilha nao tem
  *     ocorrencia ("N/C" nao paga; so conta se o perfil tem o requisito)
  *   garantido = (garantido t - peso t) x R$/t medio do mes, se faltou peso.
- *     A 8003 soma o bonus de novo quando falta peso: aqui NAO (regra); a
- *     diferenca aparece no aviso "bonus em dobro na rotina".
+ *     A 8003 somava o bonus de novo quando faltava peso: aqui NAO (decisao do
+ *     Tiago em 01/12/2026: era erro da rotina e ficava injusto com os demais).
  *   total = cargas + compras + bonus + requisitos + garantido + ajuda extra
  */
 (function (raiz, fabrica) {
@@ -153,7 +153,7 @@
         itens: p.itens.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.ref).localeCompare(String(b.ref))),
         cargas: p.itens.filter((i) => i.tipo === 'CARGA').length, compras: p.itens.filter((i) => i.tipo === 'COMPRA').length,
         entregas, peso_t, valor: r2(valor), bonus: r2(bonus), kpis, kpi: r2(kpi), dias: req.dias, garantido_t, falta_t,
-        medio: r2(medio), garantido: r2(garantido), bonus_dobro_rotina: mot && falta_t > 0 ? r2(bonus) : 0,
+        medio: r2(medio), garantido: r2(garantido),
         ajuda: r2(ajuda), obs: ex.obs || '', total: r2(total), avisos: p.avisos, aus: req.ausInfo || null });
     }
     return out.sort((a, b) => a.funcao.localeCompare(b.funcao) || a.nome.localeCompare(b.nome));

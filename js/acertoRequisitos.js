@@ -184,5 +184,27 @@
     return { itens, porPessoa, soltos: itens.filter((i) => !i.funcao), pendentesGestor };
   }
 
-  return { montar, ROTULO };
+  /*
+   * Quem aparece no Controle de Viagens do periodo e nao tem nenhuma carga no
+   * WinThor (novato ainda sem codigo, ou troca lancada no codigo de outro).
+   * e = { ini, fim, viagens, pessoas: [{ funcao, id, nome }], comCarga: Set(MOTORISTA:65) }
+   * devolve [{ funcao, id, nome, viagens, cargas: [...] }]
+   */
+  function semCargaWinthor(e) {
+    const achar = achador(e.pessoas || []);
+    const m = new Map();
+    (e.viagens || []).forEach((v) => {
+      const iso = isoDe(v.data_saida); if (!iso || iso < e.ini || iso > e.fim) return;
+      [[v.motorista, 'MOTORISTA'], [v.ajudante, 'AJUDANTE'], [v.ajudante_2, 'AJUDANTE']].forEach(([n, fn]) => {
+        if (!valido(n)) return;
+        const p = achar(n, fn); if (!p || p.funcao !== fn) return;
+        const k = `${p.funcao}:${p.id}`; if (e.comCarga && e.comCarga.has(k)) return;
+        const t = m.get(k) || { funcao: p.funcao, id: p.id, nome: p.nome, viagens: 0, cargas: [] };
+        t.viagens += 1; if (v.carga) t.cargas.push(v.carga); m.set(k, t);
+      });
+    });
+    return [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome));
+  }
+
+  return { montar, ROTULO, semCargaWinthor };
 });
