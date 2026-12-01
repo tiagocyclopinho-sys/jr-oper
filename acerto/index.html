@@ -570,11 +570,20 @@
       try { ausencias = await carregarAusencias(); }
       catch (e) { $('conteudo').innerHTML = msg('er', 'Não foi possível carregar Folgas e Faltas: ' + esc(textoErro(e))); return; }
     }
-    RES = window.AcertoCalculo.calcular({ R, idx: IDX, mes, cargas: DM.cargas, compras: DM.compras, nomes, requisitos, extras, ausencias });
+    // Terceiros (cliente retira na porta, codigo 89 do WinThor): a carga nao vai para ninguem
+    const pTerc = R.vigente(IDX, 'parametro', 'CODIGO_TERCEIROS', mes);
+    const codTerc = pTerc && pTerc.dados.valor != null ? Number(pTerc.dados.valor) : 89;
+    const cargasAcerto = DM.cargas.filter((c) => Number(c.codmotorista) !== codTerc);
+    const terceiros = DM.cargas.length - cargasAcerto.length;
+    RES = window.AcertoCalculo.calcular({ R, idx: IDX, mes, cargas: cargasAcerto, compras: DM.compras, nomes, requisitos, extras, ausencias });
     RES.forEach((r) => { const c = cad[r.chave]; r.situacao = !c ? 'SEM_CADASTRO' : c.ativo === false ? 'DESLIGADO' : 'ATIVO'; });
     // mes fechado: vale a foto gravada no fechamento, nao o calculo de hoje
     const fechado = DM.status && DM.status.status === 'FECHADO' && Array.isArray(DM.fechamento) ? DM.status : null;
     if (fechado) RES = DM.fechamento.map((x) => ({ ...x, situacao: 'ATIVO' }));
+    // novato sem codigo no WinThor: viajou no Controle de Viagens e nao tem carga
+    const semWinthor = !fechado && reqAtivo() && DQ ? window.AcertoRequisitos.semCargaWinthor({ ini: DQ.ini, fim: DQ.fim, viagens: DQ.viagens,
+      pessoas: [...DM.motoristas.filter((p) => p.ativo !== false).map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.filter((p) => p.ativo !== false).map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))],
+      comCarga: new Set(RES.filter((r) => r.itens && r.itens.length).map((r) => r.chave)) }) : [];
 
     const temReq = DM.requisitos.length > 0;
     const imp = DM.requisitos[0];
@@ -588,7 +597,7 @@
       <div class="cartoes">
         <div class="cartao"><small>Motoristas</small><b>${ativos.filter((r) => r.funcao === 'MOTORISTA').length}</b><small>${brl(soma(ativos.filter((r) => r.funcao === 'MOTORISTA'), 'total'))}</small></div>
         <div class="cartao"><small>Ajudantes</small><b>${ativos.filter((r) => r.funcao === 'AJUDANTE').length}</b><small>${brl(soma(ativos.filter((r) => r.funcao === 'AJUDANTE'), 'total'))}</small></div>
-        <div class="cartao"><small>Total do mês</small><b>${brl(soma(ativos, 'total'))}</b><small>${DM.cargas.length} cargas faturadas, ${DM.compras.length} compras</small></div>
+        <div class="cartao"><small>Total do mês</small><b>${brl(soma(ativos, 'total'))}</b><small>${cargasAcerto.length} cargas faturadas, ${DM.compras.length} compras${terceiros ? ` · ${terceiros} de Terceiros fora` : ''}</small></div>
         <div class="cartao"><small>Power BI</small><b style="font-size:14px">${DM.sync ? dataHora(DM.sync.em) : '—'}</b><small>${DM.sync && DM.sync.status !== 'ok' ? 'última leitura com erro' : 'atualiza 06h30 e 13h30'}${DM.sem_faturar ? ` · ${DM.sem_faturar} carga(s) sem faturar fora` : ''}</small></div>
       </div>
       ${fechado ? msg('ok', `<b>Mês fechado</b> em ${dataHora(fechado.fechado_em)} por ${esc(fechado.fechado_por || '—')}. Os valores abaixo são a foto do fechamento e não mudam mais.${D.usuario.papel === 'ADMIN' ? ' <button class="btn lnk peq" id="btReabrir">Reabrir</button>' : ''}`) : ''}
@@ -596,6 +605,8 @@
           ${podeEditar() ? ' <button class="btn lnk peq" id="btImportar">Importar de novo</button>' : ''}`)
         : msg('av', `<b>Falta a planilha de Requisitos de ${R.mesTexto(mes)}.</b> Sem ela os requisitos saem como OK e o garantido usa o do perfil (sem os dias).
           ${podeEditar() ? ' <button class="btn pri peq" id="btImportar" style="margin-left:8px">Importar planilha</button>' : ''}`)}
+      ${semWinthor.length ? msg('av', `<b>Viajou sem carga no WinThor (${semWinthor.length}).</b> Aparece no Controle de Viagens do período, mas não tem nenhuma carga no código dele no WinThor, então fica fora do acerto. Se for novato, cadastrar no WinThor assim que possível (o acerto sai quando a carga estiver no código dele); se for troca, a carga está no código de outra pessoa.
+          <ul style="margin:6px 0 0;padding-left:18px">${semWinthor.map((p) => `<li>${esc(p.nome)} (${p.funcao === 'MOTORISTA' ? 'motorista' : 'ajudante'}, código ${p.id}): ${p.viagens} viagem(ns)${p.cargas.length ? ', cargas ' + esc([...new Set(p.cargas)].slice(0, 6).join(', ')) : ''}</li>`).join('')}</ul>`) : ''}
       <input type="file" id="arqReq" class="esc" accept=".xlsx,.xls">
       <div class="acoes" style="margin-top:10px">
         <button class="btn sec peq" id="btImprLista">Imprimir ${f.funcao === 'MOTORISTA' ? 'motoristas' : 'ajudantes'} (${vis.length})</button>
@@ -662,7 +673,6 @@
         : `Passou do garantido (${t3(r.peso_t)} t de ${t3(r.garantido_t)} t): nada a completar.`}</p>
       ${r.aus ? `<p style="margin:6px 0 0">Dias no mês: <b>${num(r.dias)}</b> ${r.aus.manual != null ? '(ajustado à mão)' : `= ${r.aus.base} − ${r.aus.descontados} descontado(s) em Folgas e Faltas`}${r.aus.faltas ? ` · ${r.aus.faltas} falta(s) descontada(s) em Prazo Rota` : ''}.</p>
         ${podeEditar() ? `<div style="display:flex;gap:8px;align-items:end;margin-top:6px"><div><label class="f">Ajustar dias</label><input id="diV" class="n" style="width:90px" value="${r.aus.manual != null ? valIn(r.aus.manual) : ''}" placeholder="${num(r.dias)}"></div><button class="btn sec peq" id="diS">Salvar dias</button>${r.aus.manual != null ? '<button class="btn lnk peq" id="diL">voltar ao automático</button>' : ''}</div><div id="diM"></div>` : ''}` : ''}
-      ${r.bonus_dobro_rotina ? `<p class="mut" style="margin:4px 0 0">A rotina 8003 somaria o bônus de novo aqui (R$ ${num(r.bonus_dobro_rotina)} a mais). O sistema não soma: em confirmação com o Victor.</p>` : ''}
       <h3>Ajuda extra</h3>
       ${podeEditar() ? `<div class="cols" style="display:grid;grid-template-columns:160px 1fr auto;gap:8px;align-items:end">
           <div><label class="f">Valor (R$)</label><input id="ajV" class="n" value="${valIn(r.ajuda || '')}"></div>
