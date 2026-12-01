@@ -219,11 +219,17 @@ const horas = (v: any) => {
 
 // Cortes do Comercial (Tiago, 11/11/2026): margarinas 26739 a 26742 e maioneses 26743,
 // 26744, 27387 e 27436. Saem da meta do CD por setor.
+// Corte cobrado = so o motivo Falta de mercadoria na expedicao (Tiago, 01/12/2026). O
+// modelo Corte passou a trazer tambem Embalagem nao permitida, Corte peso variavel e a
+// rotina 1760 (depuracao de peso), que nao sao cobrados. O texto no WinThor e
+// "FALTA MERCADORA NA EXPEDICAO": o filtro procura "FALTA MERCAD" para aguentar a correcao.
+const CORTE_COBRADO = `FILTER(VALUES(f_PCCORTEI[MOTIVO]), CONTAINSSTRING(f_PCCORTEI[MOTIVO], "FALTA MERCAD"))`;
+
 const CORTE_COMERCIAL = new Set(["26739", "26740", "26741", "26742", "26743", "26744", "27387", "27436"]);
 
 const SECOES: Record<string, (t: string, am: number, soInd: boolean) => Promise<Resultado>> = {
   async cortes(t, am, soInd) {
-    const j = janelas(am).fech, f = datas("dim_Calendario[DATA]", j);
+    const j = janelas(am).fech, f = `${datas("dim_Calendario[DATA]", j)}, ${CORTE_COBRADO}`;
     const ind = await soIndicadores(t, "corte", f, { valor: "[Valor Corte]", kg: "[Qt Corte]", pedidos: "[Pedido Cortado]" }, j);
     if (soInd) return { ind, quad: [] };
     const quad = [
@@ -500,7 +506,7 @@ const SECOES: Record<string, (t: string, am: number, soInd: boolean) => Promise<
     // Margarinas e maioneses (Tiago, 11/11/2026): o RCA faz o pedido na filial errada e o
     // corte e do Comercial, nao do CD, seja quem for que cortou.
     const comercial: Record<string, number> = {};
-    for (const r of await dax(t, "corte", `EVALUATE SUMMARIZECOLUMNS(f_PCCORTEI[NOMEFUNC], f_PCCORTEI[CODPROD], f_PCCORTEI[PRODUTO], ${fc}, "v", [Valor Corte])`)) {
+    for (const r of await dax(t, "corte", `EVALUATE SUMMARIZECOLUMNS(f_PCCORTEI[NOMEFUNC], f_PCCORTEI[CODPROD], f_PCCORTEI[PRODUTO], ${fc}, ${CORTE_COBRADO}, "v", [Valor Corte])`)) {
       const v = num(r["[v]"]) ?? 0;
       if (CORTE_COMERCIAL.has(String(r["f_PCCORTEI[CODPROD]"] ?? "").trim())) {
         soma.corte_comercial += v;
