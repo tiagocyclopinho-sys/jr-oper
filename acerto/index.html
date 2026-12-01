@@ -584,6 +584,16 @@
     const semWinthor = !fechado && reqAtivo() && DQ ? window.AcertoRequisitos.semCargaWinthor({ ini: DQ.ini, fim: DQ.fim, viagens: DQ.viagens,
       pessoas: [...DM.motoristas.filter((p) => p.ativo !== false).map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.filter((p) => p.ativo !== false).map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))],
       comCarga: new Set(RES.filter((r) => r.itens && r.itens.length).map((r) => r.chave)) }) : [];
+    // para o aviso: com quem a carga da viagem esta no WinThor
+    const donoCarga = {}; DM.cargas.forEach((c) => (donoCarga[String(c.numcar)] = c));
+    const nomeCod = (fn, id) => nomes[`${fn}:${id}`] || `código ${id}`;
+    const ondeNoWinthor = (p) => [...new Set(p.cargas.flatMap((x) => String(x).match(/[0-9]{4,}/g) || []))].slice(0, 6).map((n) => {
+      const c = donoCarga[n]; if (!c) return `carga ${n} (não está no WinThor do mês)`;
+      if (Number(c.codmotorista) === codTerc) return `carga ${n} com Terceiros`;
+      const quem = p.funcao === 'MOTORISTA' ? [c.codmotorista, c.codmot_transb].filter(Boolean).map((id) => nomeCod('MOTORISTA', id))
+        : [c.codajud1, c.codajud2, c.codajud3, c.codajud_transb].filter(Boolean).map((id) => nomeCod('AJUDANTE', id));
+      return `carga ${n} com ${quem.join(' e ') || 'ninguém'}`;
+    }).join('; ');
 
     const temReq = DM.requisitos.length > 0;
     const imp = DM.requisitos[0];
@@ -605,8 +615,8 @@
           ${podeEditar() ? ' <button class="btn lnk peq" id="btImportar">Importar de novo</button>' : ''}`)
         : msg('av', `<b>Falta a planilha de Requisitos de ${R.mesTexto(mes)}.</b> Sem ela os requisitos saem como OK e o garantido usa o do perfil (sem os dias).
           ${podeEditar() ? ' <button class="btn pri peq" id="btImportar" style="margin-left:8px">Importar planilha</button>' : ''}`)}
-      ${semWinthor.length ? msg('av', `<b>Viajou sem carga no WinThor (${semWinthor.length}).</b> Aparece no Controle de Viagens do período, mas não tem nenhuma carga no código dele no WinThor, então fica fora do acerto. Se for novato, cadastrar no WinThor assim que possível (o acerto sai quando a carga estiver no código dele); se for troca, a carga está no código de outra pessoa.
-          <ul style="margin:6px 0 0;padding-left:18px">${semWinthor.map((p) => `<li>${esc(p.nome)} (${p.funcao === 'MOTORISTA' ? 'motorista' : 'ajudante'}, código ${p.id}): ${p.viagens} viagem(ns)${p.cargas.length ? ', cargas ' + esc([...new Set(p.cargas)].slice(0, 6).join(', ')) : ''}</li>`).join('')}</ul>`) : ''}
+      ${semWinthor.length ? msg('av', `<b>Viajou sem carga no WinThor (${semWinthor.length}).</b> Aparece no Controle de Viagens do período, mas não tem nenhuma carga no código dele no WinThor, então fica fora do acerto. Ao lado, com quem cada carga está no WinThor. Se a carga está com outra pessoa, o nome foi lançado errado no Controle de Viagens (ou foi troca). Se é novato, cadastrar no WinThor assim que possível: o acerto sai quando a carga estiver no código dele.
+          <ul style="margin:6px 0 0;padding-left:18px">${semWinthor.map((p) => `<li><b>${esc(p.nome)}</b> (${p.funcao === 'MOTORISTA' ? 'motorista' : 'ajudante'}, código ${p.id}): ${p.viagens} viagem(ns)${p.cargas.length ? ' · ' + esc(ondeNoWinthor(p)) : ''}</li>`).join('')}</ul>`) : ''}
       <input type="file" id="arqReq" class="esc" accept=".xlsx,.xls">
       <div class="acoes" style="margin-top:10px">
         <button class="btn sec peq" id="btImprLista">Imprimir ${f.funcao === 'MOTORISTA' ? 'motoristas' : 'ajudantes'} (${vis.length})</button>
