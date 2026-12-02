@@ -1293,7 +1293,10 @@ ALTER TABLE retencoes_frota ADD  CONSTRAINT retencoes_frota_tipo_os_check
 
 ALTER TABLE retencoes_frota DROP CONSTRAINT IF EXISTS retencoes_frota_status_check;
 ALTER TABLE retencoes_frota ADD  CONSTRAINT retencoes_frota_status_check
-  CHECK (status IS NULL OR status IN ('', 'RETIDO', 'LIBERADO', 'A_VALIDAR', 'DESCARTADO'));
+  CHECK (status IS NULL OR status IN ('', 'RETIDO', 'LIBERADO', 'A_VALIDAR', 'DESCARTADO', 'AGENDADO'));
+-- 7.17.0 (migration 96): preventiva agendada.
+ALTER TABLE retencoes_frota ADD COLUMN IF NOT EXISTS data_parada_prevista date;
+ALTER TABLE retencoes_frota ADD COLUMN IF NOT EXISTS parada_confirmada_em timestamp without time zone;
 -- migration 75: previa vinda da ocorrencia em rota (so no banco, sem campo na tela)
 ALTER TABLE retencoes_frota ADD COLUMN IF NOT EXISTS ocorrencia_rota_id bigint;
 
