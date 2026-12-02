@@ -426,9 +426,12 @@ function calcularSlaManutencao(retencao) {
   // tem fuso e seria lido 3h adiantado, fazendo a imobilizacao parecer MENOR
   // do que e — ou negativa. Como e daqui que saem os alertas de 4h e 8h da
   // frota, o desvio escondia veiculo parado. Achado em 23/08/2026.
+  // Preventiva agendada (7.17.0): o criado_em é o do agendamento; o SLA
+  // conta de quando a oficina confirmou a parada.
   let dtInicio = null;
-  if (retencao.criado_em) {
-    const msR = _parseDataFlex(retencao.criado_em);
+  const inicioRet = retencao.parada_confirmada_em || retencao.criado_em;
+  if (inicioRet) {
+    const msR = _parseDataFlex(inicioRet);
     dtInicio = msR === null ? new Date() : new Date(msR);
   } else if (retencao.data_parada) {
     const msR = _parseDataFlex(retencao.data_parada + 'T08:00:00');
@@ -6909,7 +6912,7 @@ function renderDashboardView() {
   let countMttr = 0;
   const chamadosRotaPeriodo = [];
   allRetencoes.forEach(r => {
-    const msIniR = r.criado_em ? _parseDataFlex(r.criado_em) : (r.data_parada ? _parseDataFlex(r.data_parada + 'T08:00:00') : null);
+    const msIniR = (r.parada_confirmada_em || r.criado_em) ? _parseDataFlex(r.parada_confirmada_em || r.criado_em) : (r.data_parada ? _parseDataFlex(r.data_parada + 'T08:00:00') : null);
     const dtInicio = msIniR === null ? null : new Date(msIniR);
     if (dtInicio && !isNaN(dtInicio.getTime())) {
       let dtFim = null;
@@ -22689,7 +22692,7 @@ function renderDisponibilidadeFrotaView() {
   let totalMttrMs = 0;
   let countMttr = 0;
   retencoes.forEach(r => {
-    const msIniR = r.criado_em ? _parseDataFlex(r.criado_em) : (r.data_parada ? _parseDataFlex(r.data_parada + 'T08:00:00') : null);
+    const msIniR = (r.parada_confirmada_em || r.criado_em) ? _parseDataFlex(r.parada_confirmada_em || r.criado_em) : (r.data_parada ? _parseDataFlex(r.data_parada + 'T08:00:00') : null);
     const dtInicio = msIniR === null ? null : new Date(msIniR);
     if (dtInicio && !isNaN(dtInicio.getTime())) {
       let dtFim = null;
@@ -22718,10 +22721,15 @@ function renderDisponibilidadeFrotaView() {
 
   const previas = typeof db.getPreviasRetencaoFrota === 'function' ? db.getPreviasRetencaoFrota() : [];
   const nPrevias = previas.length;
+  const agendadas = typeof db.getAgendadasRetencaoFrota === 'function' ? db.getAgendadasRetencaoFrota() : [];
+  const nAgendadas = agendadas.length;
+  const hojeFrt = hojeIsoBrasilia();
+  const nAgendadasVencidas = agendadas.filter(r => (r.data_parada_prevista || r.data_parada || '') <= hojeFrt).length;
 
   let painelHtml = '';
   switch (activeFrotaSubTab) {
     case 'validar':   painelHtml = renderPainelPreviasRetencao(previas); break;
+    case 'agendadas': painelHtml = renderPainelAgendadasRetencao(agendadas); break;
     case 'retidos':   painelHtml = renderPainelRetidos(retencoes);   break;
     case 'liberados': painelHtml = renderPainelLiberados(retencoes); break;
     default:          painelHtml = renderPainelReterVeiculo();        break;
@@ -22741,6 +22749,7 @@ function renderDisponibilidadeFrotaView() {
           <div class="flex items-center gap-1 bg-slate-950 border border-slate-700 p-1 rounded-xl">
             ${tabBtn('reter',    '➕ Reter Veículo', 'amber')}
             ${tabBtn('validar',  `🟣 A validar <span class="${nPrevias > 0 ? 'bg-violet-500 animate-pulse' : 'bg-slate-600'} text-white text-[10px] font-black px-1.5 py-0.5 rounded-full ml-1">${nPrevias}</span>`, 'violet')}
+            ${tabBtn('agendadas', `📅 Agendadas <span class="${nAgendadasVencidas > 0 ? 'bg-sky-500 animate-pulse' : (nAgendadas > 0 ? 'bg-sky-600' : 'bg-slate-600')} text-white text-[10px] font-black px-1.5 py-0.5 rounded-full ml-1" title="${nAgendadasVencidas} com a parada prevista para hoje ou já passada">${nAgendadas}</span>`, 'sky')}
             ${tabBtn('retidos',  `🔴 Retidos <span class="bg-red-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full ml-1">${nRetidos}</span>`, 'red')}
             ${tabBtn('liberados',`✅ Liberados <span class="bg-emerald-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full ml-1">${nLiberados}</span>`, 'emerald')}
           </div>
@@ -22842,6 +22851,132 @@ function descartarPreviaRetencao(id) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 3A — PAINEL "AGENDADAS" (7.17.0): preventivas com a parada marcada.
+// Enquanto estão aqui o veículo roda e não conta como retido. A oficina
+// clica "Confirmar parada" quando ele para: vira RETIDO e o SLA conta dali.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Mostra/esconde o aviso e troca o rótulo da data quando o tipo é agendada. */
+function frtAoTrocarTipoOs(valor) {
+  const agendada = valor === 'PREVENTIVA_AGENDADA';
+  const lbl = document.getElementById('frt-data-parada-lbl');
+  if (lbl) lbl.textContent = agendada ? 'Data prevista da parada *' : 'Data de Parada *';
+  document.getElementById('frt-aviso-agendada')?.classList.toggle('hidden', !agendada);
+  const btn = document.getElementById('frt-btn-registrar');
+  if (btn) btn.innerHTML = agendada ? '📅 Agendar Preventiva' : '🔒 Registrar Retenção';
+}
+window.frtAoTrocarTipoOs = frtAoTrocarTipoOs;
+
+function renderPainelAgendadasRetencao(agendadas) {
+  if (!agendadas || agendadas.length === 0) {
+    return `
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center">
+        <div class="text-3xl mb-2">📅</div>
+        <div class="text-sm font-bold text-slate-300">Nenhuma preventiva agendada</div>
+        <div class="text-[11px] text-slate-500 mt-1">Em Reter Veículo, escolha o tipo "Preventiva agendada" e informe a data prevista da parada.</div>
+      </div>`;
+  }
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const hoje = hojeIsoBrasilia();
+  return `
+    <div class="bg-slate-900 border border-sky-900/60 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[11px] text-sky-300">
+          Preventivas com parada marcada. O veículo não conta como retido até a oficina confirmar a parada.
+        </div>
+        <button onclick="emitirRelatorioFrota('retidos')"
+          class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-3 py-1.5 rounded-lg transition">📄 Relatório (retidos + agendadas)</button>
+      </div>
+      ${agendadas.map(r => {
+        const prev = r.data_parada_prevista || r.data_parada || '';
+        const dias = prev ? Math.round((new Date(prev + 'T12:00:00') - new Date(hoje + 'T12:00:00')) / 86400000) : null;
+        const quando = dias === null ? '' : dias < 0 ? `<span class="text-red-400 font-bold">atrasada ${-dias}d</span>`
+          : dias === 0 ? `<span class="text-amber-300 font-bold">hoje</span>`
+          : `<span class="text-slate-400">em ${dias}d</span>`;
+        return `
+        <div class="bg-slate-950 border ${dias !== null && dias <= 0 ? 'border-amber-700/70' : 'border-slate-800'} rounded-xl p-3.5 flex flex-wrap items-start gap-3">
+          <div class="flex-1 min-w-[220px] space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-black text-white tracking-wider text-sm">${esc(r.placa || '—')}</span>
+              <span class="text-[10px] text-slate-500">${esc(r.veiculo_tipo || '')}</span>
+              <span class="text-[10px] text-slate-500 font-mono">${esc(r.numero_retencao || '')}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-900/60 text-sky-300">PREVENTIVA AGENDADA</span>
+            </div>
+            <div class="text-xs text-slate-300">${esc(r.motivo || '')}</div>
+            <div class="text-[11px] text-slate-500">
+              📅 Parada prevista: <b class="text-slate-200">${prev ? formatarData(prev) : '—'}</b> ${quando}
+              ${r.local ? ` · 📍 ${esc(r.local)}` : ''}
+              ${r.data_previsao ? ` · liberação prevista ${formatarData(r.data_previsao)}` : ''}
+              ${r.criado_por ? ` · por ${esc(r.criado_por)}` : ''}
+            </div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button onclick="abrirModalConfirmarParada('${r.id}')"
+              class="bg-amber-500 hover:bg-amber-400 text-black text-xs font-extrabold px-3 py-2 rounded-lg transition">🔒 Confirmar parada</button>
+            <button onclick="abrirModalEdicaoFrota('${r.id}')"
+              class="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold px-3 py-2 rounded-lg transition">✏️ Editar</button>
+            <button onclick="cancelarPreventivaAgendada('${r.id}')"
+              class="bg-slate-800 hover:bg-red-900/70 text-slate-300 hover:text-white text-xs font-bold px-3 py-2 rounded-lg transition">🗑️ Cancelar</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+/** Abre o modal para informar a data real da parada. */
+function abrirModalConfirmarParada(id) {
+  const r = (db.getAgendadasRetencaoFrota ? db.getAgendadasRetencaoFrota() : []).find(x => x.id == id);
+  if (!r) { alert('⚠️ Esta preventiva já foi tratada.'); renderApp(); return; }
+  window._frotaConfirmarParadaId = id;
+  document.getElementById('modal-confirmar-parada')?.remove();
+  const hoje = hojeIsoBrasilia();
+  const prev = r.data_parada_prevista || r.data_parada || '';
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="modal-confirmar-parada" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-md shadow-2xl">
+        <h3 class="text-sm font-black text-amber-400 uppercase tracking-wider mb-1">🔒 Confirmar parada</h3>
+        <div class="text-xs text-slate-300 mb-4"><b>${r.placa}</b> · ${r.numero_retencao || ''} · prevista para ${prev ? formatarData(prev) : '—'}</div>
+        <label class="block text-[11px] text-slate-400 font-bold uppercase tracking-wide mb-1">Data em que o veículo parou *</label>
+        <input type="date" id="modal-data-parada-real" value="${hoje}" max="${hoje}"
+          class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        <div class="text-[11px] text-slate-500 mt-2">A preventiva vira <b>Retido</b> (tipo Preventiva) e o SLA passa a contar desta data.</div>
+        <div class="flex justify-end gap-2 mt-5">
+          <button onclick="document.getElementById('modal-confirmar-parada')?.remove()"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold px-4 py-2 rounded-lg transition">Voltar</button>
+          <button onclick="confirmarParadaAgendadaFrota()"
+            class="bg-amber-500 hover:bg-amber-400 text-black text-xs font-extrabold px-4 py-2 rounded-lg transition">Confirmar parada</button>
+        </div>
+      </div>
+    </div>`);
+}
+
+function confirmarParadaAgendadaFrota() {
+  const id = window._frotaConfirmarParadaId;
+  const data = document.getElementById('modal-data-parada-real')?.value;
+  if (!id) { alert('⚠️ Nenhuma preventiva selecionada.'); return; }
+  if (!data) { alert('⚠️ Informe a data em que o veículo parou.'); return; }
+  if (data > hojeIsoBrasilia()) { alert('⚠️ A data da parada não pode ser futura.'); return; }
+  const res = db.confirmarParadaAgendada(id, data);
+  document.getElementById('modal-confirmar-parada')?.remove();
+  if (!res || !res.success) { alert(`❌ ${(res && res.message) || 'Não foi possível confirmar a parada.'}`); renderApp(); return; }
+  activeFrotaSubTab = 'retidos';
+  showToast(`🔒 ${res.retencao.placa} parado em ${formatarData(data)}: agora conta como retido.`, 'warning');
+  renderApp();
+}
+
+/** Cancela a preventiva agendada (exclusão lógica, como a de retenção). */
+function cancelarPreventivaAgendada(id) {
+  if (!confirm('Cancelar esta preventiva agendada? Ela sai da lista e do relatório.')) return;
+  const res = db.deleteRetencaoFrota(id);
+  if (!res || !res.success) { alert(`❌ ${(res && res.message) || 'Não foi possível cancelar.'}`); return; }
+  showToast('Preventiva agendada cancelada.', 'info');
+  renderApp();
+}
+window.abrirModalConfirmarParada = abrirModalConfirmarParada;
+window.confirmarParadaAgendadaFrota = confirmarParadaAgendadaFrota;
+window.cancelarPreventivaAgendada = cancelarPreventivaAgendada;
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 3B — PAINEL "RETER VEÍCULO"
 // ─────────────────────────────────────────────────────────────────────────────
 function renderPainelReterVeiculo() {
@@ -22858,7 +22993,7 @@ function renderPainelReterVeiculo() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <!-- Data de Parada -->
           <div class="flex flex-col gap-1">
-            <label class="text-[11px] text-slate-400 font-bold uppercase tracking-wide">Data de Parada *</label>
+            <label id="frt-data-parada-lbl" class="text-[11px] text-slate-400 font-bold uppercase tracking-wide">Data de Parada *</label>
             <input type="date" id="frt-data-parada" value="${hoje}" required
               class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 transition" />
           </div>
@@ -22903,10 +23038,11 @@ function renderPainelReterVeiculo() {
           <!-- Tipo de OS -->
           <div class="flex flex-col gap-1">
             <label class="text-[11px] text-slate-400 font-bold uppercase tracking-wide">Tipo de OS *</label>
-            <select id="frt-tipo-os" required
+            <select id="frt-tipo-os" required onchange="frtAoTrocarTipoOs(this.value)"
               class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 transition">
               <option value="CORRETIVA">Corretiva</option>
               <option value="PREVENTIVA">Preventiva</option>
+              <option value="PREVENTIVA_AGENDADA">Preventiva agendada</option>
               <option value="SINISTRO">Sinistro</option>
               <option value="PNEUS">Pneus</option>
               <option value="GARANTIA FABRICA">Garantia de Fábrica</option>
@@ -22941,9 +23077,15 @@ function renderPainelReterVeiculo() {
           </div>
         </div>
 
+        <!-- Aviso da preventiva agendada (7.17.0) -->
+        <div id="frt-aviso-agendada" class="hidden text-[11px] text-sky-300 bg-sky-950/40 border border-sky-800/60 rounded-lg px-3 py-2">
+          📅 Preventiva agendada: o veículo segue rodando e <b>não conta como retido</b> até a oficina clicar
+          <b>Confirmar parada</b> na aba Agendadas. Informe acima a data prevista da parada.
+        </div>
+
         <!-- Botão -->
         <div class="pt-2">
-          <button type="submit"
+          <button type="submit" id="frt-btn-registrar"
             class="w-full sm:w-auto bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-extrabold text-sm px-6 py-2.5 rounded-xl shadow-lg transition-all duration-150 flex items-center gap-2">
             🔒 Registrar Retenção
           </button>
@@ -23181,8 +23323,15 @@ async function salvarRetencaoFrota(event) {
   const dataPrev   = document.getElementById('frt-data-previsao')?.value;
   const linkOsRaw  = normalizarCaseLinkOs(document.getElementById('frt-link-os')?.value?.trim());
 
+  const agendada = tipoOs === 'PREVENTIVA_AGENDADA';
+
   if (!veiculoId || !placa) { alert('⚠️ Selecione um veículo da lista de sugestões.'); return; }
-  if (!dataParada) { alert('⚠️ Informe a data de parada.'); return; }
+  if (!dataParada) { alert(agendada ? '⚠️ Informe a data prevista da parada.' : '⚠️ Informe a data de parada.'); return; }
+  if (agendada) {
+    const jaAgendada = (db.getAgendadasRetencaoFrota ? db.getAgendadasRetencaoFrota() : [])
+      .find(r => String(r.placa || '').toUpperCase() === String(placa).toUpperCase());
+    if (jaAgendada && !confirm(`⚠️ ${placa} já tem preventiva agendada para ${formatarData(jaAgendada.data_parada_prevista || jaAgendada.data_parada)} (${jaAgendada.numero_retencao}). Agendar outra mesmo assim?`)) return;
+  }
   if (!motivo)    { alert('⚠️ Informe o motivo.'); return; }
   if (linkOsRaw && !/^https?:\/\/.+/i.test(linkOsRaw)) {
     alert('⚠️ O link do sistema de OS deve começar com http:// ou https://');
@@ -23210,16 +23359,22 @@ async function salvarRetencaoFrota(event) {
     tipo_veiculo:  tipoVeic,
     data_parada:   dataParada,
     motivo:        motivo,
-    tipo_os:       tipoOs,
+    tipo_os:       agendada ? 'PREVENTIVA' : tipoOs,
     local:         local,
     data_previsao: dataPrev || null,
     numero_os:     numeroOs  || null,
-    link_os:       linkOsRaw || null
+    link_os:       linkOsRaw || null,
+    agendada:      agendada
   });
 
   if (result.success) {
-    activeFrotaSubTab = 'retidos';
-    showToast(`🔒 Retenção ${result.retencao.numero_retencao} (${result.retencao.placa}) registrada com sucesso!`, 'warning');
+    if (agendada) {
+      activeFrotaSubTab = 'agendadas';
+      showToast(`📅 Preventiva ${result.retencao.numero_retencao} (${result.retencao.placa}) agendada para ${formatarData(dataParada)}.`, 'info');
+    } else {
+      activeFrotaSubTab = 'retidos';
+      showToast(`🔒 Retenção ${result.retencao.numero_retencao} (${result.retencao.placa}) registrada com sucesso!`, 'warning');
+    }
     renderApp();
   } else {
     alert('❌ Erro ao registrar retenção. Tente novamente.');
@@ -23338,13 +23493,17 @@ function abrirModalEdicaoFrota(id, opcoes) {
   // vinda da ocorrência em rota. Tipo de OS passa a ser obrigatório e salvar
   // transforma a prévia em RETIDO.
   const validar = !!(opcoes && opcoes.validar);
-  const retencoes = db.getRetencoesFrota({ incluirPrevias: validar });
+  const retencoes = db.getRetencoesFrota({ incluirPrevias: validar, incluirAgendadas: true });
   const r = retencoes.find(x => x.id == id);
   if (!r) { alert('⚠️ Registro não encontrado.'); return; }
   if (validar && r.status !== 'A_VALIDAR') { alert('⚠️ Esta prévia já foi tratada.'); renderApp(); return; }
+  // 7.17.0: na preventiva agendada a data é a prevista da parada e o tipo
+  // fica fixo; vira Preventiva comum no "Confirmar parada".
+  const ehAgendada = r.status === 'AGENDADO';
 
   window._frotaEdicaoId = id;
   window._frotaValidando = validar;
+  window._frotaEditandoAgendada = ehAgendada;
 
   // Remove modal anterior se existir
   const old = document.getElementById('modal-edicao-frota');
@@ -23378,21 +23537,22 @@ function abrirModalEdicaoFrota(id, opcoes) {
           <div class="grid grid-cols-2 gap-4">
             <!-- Data de Parada -->
             <div class="flex flex-col gap-1">
-              <label class="text-[11px] text-slate-400 font-bold uppercase tracking-wide">Data de Parada</label>
-              <input type="date" id="edit-frt-data-parada" value="${r.data_parada || dataHoje}"
+              <label class="text-[11px] text-slate-400 font-bold uppercase tracking-wide">${ehAgendada ? 'Data prevista da parada' : 'Data de Parada'}</label>
+              <input type="date" id="edit-frt-data-parada" value="${(ehAgendada ? (r.data_parada_prevista || r.data_parada) : r.data_parada) || dataHoje}"
                 class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-500 transition" />
             </div>
             <!-- Tipo de OS -->
             <div class="flex flex-col gap-1">
               <label class="text-[11px] ${validar ? 'text-violet-300' : 'text-slate-400'} font-bold uppercase tracking-wide">Tipo de OS${validar ? ' *' : ''}</label>
-              <select id="edit-frt-tipo-os"
-                class="bg-slate-950 border ${validar ? 'border-violet-600' : 'border-slate-700'} rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-500 transition">
+              <select id="edit-frt-tipo-os" ${ehAgendada ? 'disabled title="A agendada vira Preventiva ao confirmar a parada"' : ''}
+                class="bg-slate-950 border ${validar ? 'border-violet-600' : 'border-slate-700'} rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-500 transition disabled:opacity-60">
+                ${ehAgendada ? `<option value="PREVENTIVA" selected>Preventiva agendada</option>` : `
                 ${(validar || !r.tipo_os) ? `<option value="" ${!r.tipo_os ? 'selected' : ''}>Selecione…</option>` : ''}
                 <option value="CORRETIVA"  ${r.tipo_os==='CORRETIVA'  ?'selected':''}>Corretiva</option>
                 <option value="PREVENTIVA" ${r.tipo_os==='PREVENTIVA' ?'selected':''}>Preventiva</option>
                 <option value="SINISTRO"   ${r.tipo_os==='SINISTRO'   ?'selected':''}>Sinistro</option>
                 <option value="PNEUS"      ${r.tipo_os==='PNEUS'      ?'selected':''}>Pneus</option>
-                <option value="GARANTIA FABRICA" ${r.tipo_os==='GARANTIA FABRICA' ?'selected':''}>Garantia de Fábrica</option>
+                <option value="GARANTIA FABRICA" ${r.tipo_os==='GARANTIA FABRICA' ?'selected':''}>Garantia de Fábrica</option>`}
               </select>
             </div>
           </div>
@@ -23503,6 +23663,12 @@ function salvarEdicaoFrota() {
   if (!validando && !dados.tipo_os) dados.tipo_os = 'CORRETIVA';
   // Data de liberação só existe para liberado (o campo vem desabilitado).
   if (validando) delete dados.data_liberacao;
+  // 7.17.0: na agendada a data do modal é a prevista da parada.
+  if (window._frotaEditandoAgendada) {
+    dados.tipo_os = 'PREVENTIVA';
+    dados.data_parada_prevista = dados.data_parada;
+    delete dados.data_liberacao;
+  }
 
   const result = validando
     ? db.validarPreviaRetencaoFrota(id, dados)
@@ -23658,6 +23824,46 @@ function emitirRelatorioFrota(tipo) {
 
   const numCols = tipo === 'geral' ? 11 : (tipo === 'liberados' ? 10 : 9);
 
+  // 7.17.0: preventivas agendadas vêm separadas, depois das paradas, com a
+  // data prevista da parada (relatório de retidos e geral). Não entram nos
+  // KPIs acima: o veículo ainda está rodando.
+  const agendadasRel = (tipo === 'liberados' || typeof db.getAgendadasRetencaoFrota !== 'function')
+    ? [] : db.getAgendadasRetencaoFrota();
+  const hojeRel = hojeIsoBrasilia();
+  const agendadasHtml = agendadasRel.length === 0 ? '' : `
+      <div class="agendadas-titulo">PREVENTIVAS AGENDADAS – veículos ainda em operação, com parada marcada (${agendadasRel.length})</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:35px;text-align:center;">QNT</th>
+            <th style="width:85px;">PLACA</th>
+            <th style="width:90px;">TIPO</th>
+            <th>MOTIVO</th>
+            <th style="width:70px;">RET.</th>
+            <th style="width:110px;">LOCAL</th>
+            <th style="width:95px;text-align:center;">PARADA PREVISTA</th>
+            <th style="width:95px;text-align:center;">LIBERAÇÃO PREV.</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${agendadasRel.map((r, i) => {
+            const prev = r.data_parada_prevista || r.data_parada;
+            const vencida = prev && prev <= hojeRel;
+            return `
+          <tr style="background:${(i % 2 === 0) ? '#ffffff' : '#f8f9fa'};">
+            <td style="text-align:center;font-weight:bold;color:#475569;">${i + 1}</td>
+            <td style="font-weight:bold;color:#0f172a;font-family:'Courier New',monospace;font-size:11px;">${r.placa || '—'}</td>
+            <td style="color:#334155;">${r.veiculo_tipo || '—'}</td>
+            <td style="color:#1e293b;">${r.motivo || '—'}</td>
+            <td style="font-family:'Courier New',monospace;color:#4338ca;font-weight:bold;font-size:10px;">${r.numero_retencao || '—'}</td>
+            <td style="color:#334155;">${r.local || '—'}</td>
+            <td style="text-align:center;font-weight:bold;color:${vencida ? '#b45309' : '#0369a1'};">${fmtData(prev)}${vencida ? ' ⚠️' : ''}</td>
+            <td style="text-align:center;color:#475569;">${fmtData(r.data_previsao)}</td>
+          </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+
   const linhasHtml = lista.length === 0
     ? `<tr><td colspan="${numCols}" style="text-align:center;padding:24px;color:#64748b;font-size:11px;font-style:italic;">Nenhum veículo encontrado para este relatório.</td></tr>`
     : lista.map((r, i) => {
@@ -23726,7 +23932,7 @@ function emitirRelatorioFrota(tipo) {
   // de estourar para a folha 2, o relatorio aperta: fonte e altura de linha
   // menores, e os KPIs de apoio encolhem. E o que uma planilha impressa faz -
   // ninguem quer duas folhas para 20 veiculos.
-  const denso = lista.length > 18;
+  const denso = (lista.length + (agendadasRel.length ? agendadasRel.length + 2 : 0)) > 18;
   const cssDenso = !denso ? '' : `
     table { font-size: 8.4px; }
     th, td { padding: 2.6px 4px; }
@@ -23966,6 +24172,20 @@ function emitirRelatorioFrota(tipo) {
     tr:nth-child(even) { background: #f8f9fa; }
     tr:nth-child(odd) { background: #ffffff; }
 
+    /* PREVENTIVAS AGENDADAS (7.17.0) */
+    .agendadas-titulo {
+      background: #0369a1;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 10px;
+      letter-spacing: 0.4px;
+      padding: 4px 8px;
+      border: 1.5px solid #000000;
+      border-bottom: none;
+      margin-top: 4px;
+      page-break-after: avoid; break-after: avoid;
+    }
+
     /* RODAPÉ CORPORATIVO */
     .footer-box {
       border-top: 1.5px solid #000000;
@@ -24057,6 +24277,7 @@ function emitirRelatorioFrota(tipo) {
           ${linhasHtml}
         </tbody>
       </table>
+      ${agendadasHtml}
     </div>
 
     <!-- RODAPÉ CORPORATIVO -->

@@ -4680,10 +4680,15 @@ class Store {
     // relatório e da escala. O veículo só conta como indisponível depois que
     // a oficina valida (decisão do Tiago, 09/11). Quem precisa delas pede
     // { incluirPrevias: true } ou usa getPreviasRetencaoFrota().
+    // Preventiva agendada (7.17.0): status AGENDADO também fica fora de tudo
+    // até a oficina confirmar a parada. Quem precisa pede
+    // { incluirAgendadas: true } ou usa getAgendadasRetencaoFrota().
     const incluirPrevias = !!(opcoes && opcoes.incluirPrevias);
+    const incluirAgendadas = !!(opcoes && opcoes.incluirAgendadas);
     return retencoes
       .filter(r => !r.is_deleted)
       .filter(r => incluirPrevias || (r.status !== 'A_VALIDAR' && r.status !== 'DESCARTADO'))
+      .filter(r => incluirAgendadas || r.status !== 'AGENDADO')
       .map(r => {
         const veiculo = (this.data.veiculos || []).find(v => v.id == r.veiculo_id) || {};
         return {
@@ -4701,7 +4706,7 @@ class Store {
    * @param {Object} dados - { veiculo_id, placa, tipo_veiculo, data_parada, motivo, tipo_os, local, data_previsao }
    * @returns {{ success: boolean, retencao: Object }}
    */
-  addRetencaoFrota({ veiculo_id, placa, tipo_veiculo, data_parada, motivo, tipo_os, local, data_previsao, numero_os, link_os }) {
+  addRetencaoFrota({ veiculo_id, placa, tipo_veiculo, data_parada, motivo, tipo_os, local, data_previsao, numero_os, link_os, agendada }) {
     if (!Array.isArray(this.data.retencoes_frota)) {
       this.data.retencoes_frota = [];
     }
@@ -4726,12 +4731,50 @@ class Store {
       numero_os: String(numero_os || '').toUpperCase().trim() || null,
       link_os: String(link_os || '').trim() || null,
       data_liberacao: null,
-      status: 'RETIDO',
+      status: agendada ? 'AGENDADO' : 'RETIDO',
+      data_parada_prevista: agendada ? (data_parada || null) : null,
       criado_por: this.currentUser ? this.currentUser.nome : 'SISTEMA',
       criado_em: agoraIsoBrasilia(),
       is_deleted: false
     };
+    // A agendada é sempre preventiva: já nasce com o tipo PREVENTIVA.
+    if (agendada) retencao.tipo_os = 'PREVENTIVA';
     this.data.retencoes_frota.push(retencao);
+    this.save();
+    return { success: true, retencao };
+  }
+
+  // ---------------------------------------------------------------------------
+  // PREVENTIVA AGENDADA (7.17.0, migration 96)
+  //
+  // Decisões do Tiago (02/12/2026): a preventiva marcada para o futuro fica
+  // com status AGENDADO e não conta como retida em lugar nenhum enquanto o
+  // veículo roda. Quando ele para, a oficina clica "Confirmar parada" com a
+  // data real: vira RETIDO e o SLA/MTTR contam de parada_confirmada_em.
+  // ---------------------------------------------------------------------------
+
+  /** Preventivas agendadas, pela data prevista da parada (mais próxima primeiro). */
+  getAgendadasRetencaoFrota() {
+    return this.getRetencoesFrota({ incluirAgendadas: true })
+      .filter(r => r.status === 'AGENDADO')
+      .sort((a, b) => String(a.data_parada_prevista || a.data_parada || '')
+        .localeCompare(String(b.data_parada_prevista || b.data_parada || '')));
+  }
+
+  /** O veículo parou: a agendada vira RETIDO a partir da data real. */
+  confirmarParadaAgendada(id, dataParada) {
+    const retencao = (this.data.retencoes_frota || []).find(r => r.id == id && !r.is_deleted);
+    if (!retencao) return { success: false, message: `Retenção ID ${id} não encontrada.` };
+    if (retencao.status !== 'AGENDADO') return { success: false, message: 'Esta preventiva já foi tratada por outra pessoa.' };
+    const data = dataParada || hojeIsoBrasilia();
+    if (!retencao.data_parada_prevista) retencao.data_parada_prevista = retencao.data_parada || null;
+    retencao.data_parada = data;
+    // Hoje: agora. Data passada (confirmada depois): 08h daquele dia, o mesmo
+    // padrão de início usado quando falta o carimbo.
+    retencao.parada_confirmada_em = data === hojeIsoBrasilia() ? agoraIsoBrasilia() : `${data}T08:00:00`;
+    retencao.tipo_os = 'PREVENTIVA';
+    retencao.status = 'RETIDO';
+    retencao.atualizado_em = agoraIsoBrasilia();
     this.save();
     return { success: true, retencao };
   }
@@ -5249,7 +5292,7 @@ class Store {
     if (!retencao) {
       return { success: false, message: `Retenção ID ${id} não encontrada.` };
     }
-    const campos = ['placa', 'data_parada', 'motivo', 'tipo_os', 'numero_os', 'link_os', 'local', 'data_previsao', 'data_liberacao', 'status'];
+    const campos = ['placa', 'data_parada', 'motivo', 'tipo_os', 'numero_os', 'link_os', 'local', 'data_previsao', 'data_liberacao', 'status', 'data_parada_prevista'];
     campos.forEach(c => {
       if (Object.prototype.hasOwnProperty.call(dados, c)) {
         retencao[c] = dados[c];
