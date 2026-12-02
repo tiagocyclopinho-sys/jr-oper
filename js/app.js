@@ -22356,6 +22356,18 @@ function listarOcorrenciasColaboradorView() {
   }));
 }
 
+// Texto dentro de onclick="...('texto')": quebra de linha, barra, aspas
+// simples ou duplas quebravam o botão (7.16.3 — detalhamento com Enter).
+function _escJsAttr(v) {
+  return String(v == null ? '' : v)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;');
+}
+
 function alterarStatusOcorrenciaColaborador(id, novoStatus) {
   const res = db.updateOcorrenciaColaborador(id, { status: novoStatus });
   if (!res.success) { alert(res.message); return; }
@@ -22455,9 +22467,9 @@ function _modalOcorrenciaColaborador({ titulo, data, turno, item, onSalvar, rotu
       <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
         <div class="flex items-center gap-1.5">
           ${item ? `
-          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ORIENTACAO_VERBAL', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${((item.detalhamento)||'').replace(/'/g, "\\'")}' })" class="bg-slate-700 hover:bg-slate-600 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Registrar Orientação Verbal no histórico">🗣️ Orientação Verbal</button>
-          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ADVERTENCIA', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${((item.detalhamento)||'').replace(/'/g, "\\'")}' })" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Emitir Advertência CLT">⚠️ Advertência</button>
-          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'SUSPENSAO', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${((item.detalhamento)||'').replace(/'/g, "\\'")}' })" class="bg-red-700 hover:bg-red-600 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Emitir Suspensão CLT">⛔ Suspensão</button>
+          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ORIENTACAO_VERBAL', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(item.detalhamento)}' })" class="bg-slate-700 hover:bg-slate-600 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Registrar Orientação Verbal no histórico">🗣️ Orientação Verbal</button>
+          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ADVERTENCIA', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(item.detalhamento)}' })" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Emitir Advertência CLT">⚠️ Advertência</button>
+          <button type="button" onclick="abrirModalEmissaoDisciplinarCD({ tipo:'SUSPENSAO', ocorrenciaId:'${item.id}', dataOcorrencia:'${item.data||''}', colabNome:'${(funcAtual||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(item.detalhamento)}' })" class="bg-red-700 hover:bg-red-600 text-white font-bold px-2.5 py-1.5 rounded text-xs shadow transition" title="Emitir Suspensão CLT">⛔ Suspensão</button>
           ` : ''}
         </div>
         <div class="flex items-center gap-2">
@@ -25196,9 +25208,9 @@ function renderOcorrenciaColaboradorView() {
   });
 
   const botoesDisciplinares = o => `
-    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ORIENTACAO_VERBAL', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${(o.causa||o.titulo||'').replace(/'/g, "\\'")}' })" class="bg-slate-700 hover:bg-slate-600 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Registrar Orientação Verbal no histórico">🗣️ Orientação Verbal</button>
-    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ADVERTENCIA', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${(o.causa||o.titulo||'').replace(/'/g, "\\'")}' })" class="bg-amber-600 hover:bg-amber-500 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Gerar Advertência CLT">⚠️ Gerar Advertência</button>
-    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'SUSPENSAO', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${(o.causa||o.titulo||'').replace(/'/g, "\\'")}' })" class="bg-red-700 hover:bg-red-600 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Gerar Suspensão CLT">⛔ Gerar Suspensão</button>
+    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ORIENTACAO_VERBAL', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(o.causa||o.titulo)}' })" class="bg-slate-700 hover:bg-slate-600 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Registrar Orientação Verbal no histórico">🗣️ Orientação Verbal</button>
+    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'ADVERTENCIA', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(o.causa||o.titulo)}' })" class="bg-amber-600 hover:bg-amber-500 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Gerar Advertência CLT">⚠️ Gerar Advertência</button>
+    <button onclick="abrirModalEmissaoDisciplinarCD({ tipo:'SUSPENSAO', ocorrenciaId:'${o.id}', dataOcorrencia:'${o.data||''}', colabNome:'${(o.colaborador||'').replace(/'/g, "\\'")}', motivo:'${_escJsAttr(o.causa||o.titulo)}' })" class="bg-red-700 hover:bg-red-600 text-white font-bold text-[10px] px-2 py-1 rounded shadow transition" title="Gerar Suspensão CLT">⛔ Gerar Suspensão</button>
     <button onclick="editarOcorrenciaColaboradorModal('${o.id}')" class="text-blue-400 hover:text-blue-300 p-1 text-xs" title="Editar Ocorrência">✏️</button>`;
 
   const marcaDisciplinar = o => `
