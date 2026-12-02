@@ -1,6 +1,7 @@
 {
-  "build": "botoes-medida-texto-com-enter-7.16.3",
+  "build": "preventiva-agendada-7.17.0",
   "publicado_em": "2026-12-02",
+  "resumo_preventiva_agendada_7170": "7.17.0 - DISPONIBILIDADE DA FROTA: PREVENTIVA AGENDADA. Novo tipo Preventiva agendada no Reter Veiculo, com a data prevista da parada. Fica na aba Agendadas e nao conta como retido (cards, SLA, MTTR, escala, Power BI) enquanto o veiculo roda; quando ele para, a oficina clica Confirmar parada com a data real e ela vira Retido (Preventiva), com o SLA contando dali. O relatorio de disponibilidade (retidos e geral) traz as agendadas separadas, depois das paradas, com a data prevista da parada. Migration 96.",
   "resumo_botoes_medida_enter_7163": "7.16.3 - OCORRENCIAS DO COLABORADOR: os botoes Orientacao Verbal, Gerar Advertencia e Gerar Suspensao nao respondiam quando o detalhamento tinha quebra de linha (Enter), aspas duplas ou barra (caso do Jesse Matias dos Reis em 02/12). O texto agora e escapado antes de ir para o botao.",
   "resumo_trava_reentrega_duplicada_7162": "7.16.2 - REENTREGAS: TRAVA DE DUPLICADA. Ao mudar a viagem para REENTREGA o app so abre o cadastro se ainda nao houver reentrega ativa da carga na data (antes o Breno relancava de manha a que o Lucas registrou a noite: 45714, 45718 e outras). O botao Nova Reentrega pede confirmacao quando ja existe.",
   "resumo_corte_falta_mercadoria_7161": "7.16.1 - VISAO OPERACAO: CORTE SO POR FALTA DE MERCADORIA. O Power BI de Corte passou a trazer todos os motivos; a Visao Operacao conta e cobra so Falta de mercadoria na expedicao (embalagem nao permitida, peso variavel e rotina 1760 ficam fora). Meses de 2026 regravados.",
