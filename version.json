@@ -1,6 +1,7 @@
 {
-  "build": "trava-reentrega-duplicada-7.16.2",
-  "publicado_em": "2026-12-01",
+  "build": "botoes-medida-texto-com-enter-7.16.3",
+  "publicado_em": "2026-12-02",
+  "resumo_botoes_medida_enter_7163": "7.16.3 - OCORRENCIAS DO COLABORADOR: os botoes Orientacao Verbal, Gerar Advertencia e Gerar Suspensao nao respondiam quando o detalhamento tinha quebra de linha (Enter), aspas duplas ou barra (caso do Jesse Matias dos Reis em 02/12). O texto agora e escapado antes de ir para o botao.",
   "resumo_trava_reentrega_duplicada_7162": "7.16.2 - REENTREGAS: TRAVA DE DUPLICADA. Ao mudar a viagem para REENTREGA o app so abre o cadastro se ainda nao houver reentrega ativa da carga na data (antes o Breno relancava de manha a que o Lucas registrou a noite: 45714, 45718 e outras). O botao Nova Reentrega pede confirmacao quando ja existe.",
   "resumo_corte_falta_mercadoria_7161": "7.16.1 - VISAO OPERACAO: CORTE SO POR FALTA DE MERCADORIA. O Power BI de Corte passou a trazer todos os motivos; a Visao Operacao conta e cobra so Falta de mercadoria na expedicao (embalagem nao permitida, peso variavel e rotina 1760 ficam fora). Meses de 2026 regravados.",
   "resumo_acerto_terceiros_novatos_7160": "7.16.0 - ACERTO: cargas do codigo 89 (Terceiros, cliente retira na porta) ficam fora do acerto (parametro CODIGO_TERCEIROS) e o cartao Total do mes mostra quantas foram. Aviso de quem viajou no Controle de Viagens e nao tem carga no WinThor, mostrando com quem cada carga esta no WinThor (novato ainda sem codigo, nome lancado errado na viagem ou troca), para corrigir ou cadastrar o quanto antes. Bonus em dobro da 8003: corrigido, o /acerto nao paga e o aviso saiu do detalhe. Migration 95.",
