@@ -5,12 +5,15 @@
 // So o painel: lista, detalhe com links temporarios das fotos e decisao.
 // Sem rota publica (o formulario do motorista foi reprovado em 01/10/2026).
 //
-// Rotas (todas com ?acao=... e cabecalho X-Senha-Sac):
+// Login: o MESMO usuario e senha do JR-Oper (migration 91). O painel recebe um
+// token de 12 h e manda no cabecalho X-Sessao-Sac.
+// Rotas (?acao=...):
+//   POST painel_entrar         -> { login, senha } -> { token, nome }
+//   POST painel_sair           -> encerra a sessao
 //   GET  painel_lista&status=  -> lista resumida
 //   GET  painel_detalhe&id=    -> tudo da solicitacao, com links das fotos
 //   POST painel_status         -> abrir / reprovar / complemento (origem != whatsapp)
 //
-// A senha do painel fica em bot_config ('painel_sac_senha_sha256'), em SHA-256.
 // Deploy com verify_jwt = false (pagina estatica sem login do Supabase).
 // =============================================================================
 
@@ -40,7 +43,7 @@ const db = createClient(SUPABASE_URL, chaveServico(), {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "content-type, x-senha-sac",
+  "Access-Control-Allow-Headers": "content-type, x-sessao-sac",
 };
 
 const json = (obj: unknown, status = 200) =>
@@ -52,20 +55,31 @@ const erro = (mensagem: string, status = 400) => json({ ok: false, erro: mensage
 
 const texto = (v: unknown, max = 500) => String(v ?? "").trim().slice(0, max);
 
-async function sha256(s: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+// Sessao do painel (token do login do JR-Oper)
+async function sessao(req: Request): Promise<{ usuario_id: number; nome: string } | null> {
+  const token = req.headers.get("x-sessao-sac") ?? "";
+  if (!token) return null;
+  const { data, error } = await db.rpc("painel_sac_sessao", { p_token: token });
+  if (error) { console.error("[sessao]", error.message); return null; }
+  return data ?? null;
 }
 
-async function senhaOk(req: Request): Promise<boolean> {
-  const senha = req.headers.get("x-senha-sac") ?? "";
-  if (!senha) return false;
-  const { data } = await db.from("bot_config").select("valor")
-    .eq("chave", "painel_sac_senha_sha256").maybeSingle();
-  if (!data?.valor) return false;
-  const ok = (await sha256(senha)) === data.valor;
-  if (!ok) await new Promise((r) => setTimeout(r, 1200)); // freia tentativa e erro
-  return ok;
+const ERROS_LOGIN: Record<string, string> = {
+  LOGIN_INVALIDO: "Usuario ou senha incorretos.",
+  LOGIN_AMBIGUO: "Mais de uma pessoa com esse nome. Use o e-mail do JR-Oper.",
+  BLOQUEADO: "Muitas tentativas. Espere 15 minutos.",
+};
+
+async function entrar(req: Request) {
+  let b: any;
+  try { b = await req.json(); } catch (_) { return erro("Dados invalidos."); }
+  const { data, error } = await db.rpc("painel_sac_entrar", { p_login: texto(b.login, 120), p_senha: String(b.senha ?? "").slice(0, 200) });
+  if (error) { console.error("[entrar]", error.message); return erro("Falha ao entrar.", 500); }
+  if (data?.erro) {
+    await new Promise((r) => setTimeout(r, 1200)); // freia tentativa e erro
+    return erro(ERROS_LOGIN[data.erro] ?? "Nao foi possivel entrar.", 401);
+  }
+  return json({ ok: true, token: data.token, nome: data.nome });
 }
 
 async function painelLista(status: string) {
@@ -110,14 +124,13 @@ async function historico(solicitacaoId: number, anterior: string | null, novo: s
   });
 }
 
-async function painelStatus(req: Request) {
+async function painelStatus(req: Request, quem: { nome: string }) {
   let b: any;
   try { b = await req.json(); } catch (_) { return erro("Dados invalidos."); }
   const id = Number(b.id);
   const acao = String(b.acao ?? "");
-  const atendente = texto(b.atendente, 80);
+  const atendente = texto(quem.nome, 80);
   const comentario = texto(b.comentario, 1000);
-  if (!atendente) return erro("Informe o seu nome.");
 
   const { data: sol } = await db.from("solicitacoes_devolucao").select("id, status, origem").eq("id", id).maybeSingle();
   if (!sol) return erro("Solicitacao nao encontrada.", 404);
@@ -158,15 +171,21 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const acao = url.searchParams.get("acao") ?? "";
   try {
+    if (req.method === "POST" && acao === "painel_entrar") return await entrar(req);
+    if (req.method === "POST" && acao === "painel_sair") {
+      await db.rpc("painel_sac_sair", { p_token: req.headers.get("x-sessao-sac") ?? "" });
+      return json({ ok: true });
+    }
     if (acao.startsWith("painel_")) {
-      if (!(await senhaOk(req))) return erro("Senha incorreta.", 401);
+      const quem = await sessao(req);
+      if (!quem) return erro("Sessao expirada. Entre de novo.", 401);
       if (req.method === "GET" && acao === "painel_lista") {
         return await painelLista(url.searchParams.get("status") ?? "abertas");
       }
       if (req.method === "GET" && acao === "painel_detalhe") {
         return await painelDetalhe(Number(url.searchParams.get("id")));
       }
-      if (req.method === "POST" && acao === "painel_status") return await painelStatus(req);
+      if (req.method === "POST" && acao === "painel_status") return await painelStatus(req, quem);
     }
     return erro("Rota nao encontrada.", 404);
   } catch (e) {
