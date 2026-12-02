@@ -1,0 +1,491 @@
+<title>Guia do Acerto</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: coluna de leitura com índice lateral; cada passo traz uma "tela" desenhada do /acerto ao lado do texto. */
+:root{
+  --bg:#f3f5f4; --papel:#ffffff; --tinta:#17211e; --mudo:#5b6a65; --linha:#d7dfdc;
+  --estrada:#1f4d45; --estrada-2:#e3eeeb; --sinal:#e8a317; --sinal-2:#fdf3dc;
+  --ok:#1d7a46; --ok-2:#e1f3e8; --nao:#b3361f; --nao-2:#fbe6e1;
+  --f-disp:"Archivo","Segoe UI",system-ui,sans-serif;
+  --f-txt:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  --f-mono:"IBM Plex Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#111816; --papel:#18211e; --tinta:#e6ece9; --mudo:#9aaaa4; --linha:#2c3a36;
+  --estrada:#7cc4b4; --estrada-2:#1d2d29; --sinal:#f0b33a; --sinal-2:#33290f;
+  --ok:#5ccf8c; --ok-2:#16301f; --nao:#f08a73; --nao-2:#3a1d17; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#111816; --papel:#18211e; --tinta:#e6ece9; --mudo:#9aaaa4; --linha:#2c3a36;
+  --estrada:#7cc4b4; --estrada-2:#1d2d29; --sinal:#f0b33a; --sinal-2:#33290f;
+  --ok:#5ccf8c; --ok-2:#16301f; --nao:#f08a73; --nao-2:#3a1d17; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--tinta);font-family:var(--f-txt);font-size:16px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.pagina{max-width:1080px;margin:0 auto;padding-block:40px 80px;display:grid;grid-template-columns:200px minmax(0,1fr);gap:48px}
+nav.indice{position:sticky;top:calc(env(safe-area-inset-top,0px) + 24px);align-self:start;font-size:14px}
+nav.indice b{font-family:var(--f-disp);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mudo)}
+nav.indice ol{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:4px;counter-reset:i}
+nav.indice a{color:var(--tinta);text-decoration:none;display:block;padding:4px 8px;border-radius:6px}
+nav.indice a:hover,nav.indice a:focus-visible{background:var(--estrada-2);outline:none}
+main{min-width:0}
+h1,h2,h3{font-family:var(--f-disp);text-wrap:balance;line-height:1.15;margin:0}
+h1{font-size:clamp(32px,5vw,48px);font-weight:800;letter-spacing:-.01em}
+h2{font-size:28px;font-weight:800;margin-bottom:12px}
+h3{font-size:18px;font-weight:700;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.eyebrow{font-family:var(--f-disp);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--estrada)}
+.abertura{border-bottom:3px solid var(--tinta);padding-bottom:24px;margin-bottom:8px;display:grid;gap:12px}
+.abertura .placa{display:inline-flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--estrada-2);color:var(--estrada);white-space:nowrap}
+.chip.ok{background:var(--ok-2);color:var(--ok)} .chip.nao{background:var(--nao-2);color:var(--nao)} .chip.sinal{background:var(--sinal-2);color:var(--tinta)}
+section{padding-top:44px;scroll-margin-top:16px}
+.duas{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.nota{border-left:4px solid var(--sinal);background:var(--sinal-2);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;max-width:68ch}
+.nota b{font-family:var(--f-disp)}
+code,.mono{font-family:var(--f-mono);font-size:.9em}
+ul.limpa{padding-left:20px;margin:0 0 12px;max-width:68ch} ul.limpa li{margin-bottom:4px}
+
+/* fluxo do mês */
+.fluxo{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:18px 0}
+.etapa{background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:12px;position:relative;min-width:0}
+.etapa .n{font-family:var(--f-mono);font-size:12px;color:var(--mudo)}
+.etapa b{display:block;font-family:var(--f-disp);font-size:15px;margin:2px 0 4px}
+.etapa small{color:var(--mudo);font-size:13px;line-height:1.4;display:block}
+.etapa.destaque{border-color:var(--estrada);box-shadow:inset 0 3px 0 var(--estrada)}
+.regua{position:relative;height:46px;margin:22px 0 6px}
+.regua .barra{position:absolute;left:0;right:0;top:18px;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--estrada-2),var(--estrada))}
+.regua span{position:absolute;top:0;font-family:var(--f-mono);font-size:12px;color:var(--mudo);transform:translateX(-50%);white-space:nowrap}
+.regua span.b{top:32px}
+
+/* telas desenhadas */
+.tela{background:var(--papel);border:1px solid var(--linha);border-radius:12px;overflow:hidden;font-size:13px;box-shadow:0 8px 24px -16px rgba(0,0,0,.35);min-width:0}
+.tela .topo{display:flex;gap:6px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--linha);background:var(--bg)}
+.tela .topo i{width:9px;height:9px;border-radius:50%;background:var(--linha);display:inline-block}
+.tela .topo span{margin-left:8px;font-family:var(--f-mono);font-size:11px;color:var(--mudo)}
+.abas{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--linha);flex-wrap:wrap}
+.abas span{padding:6px 10px;border-radius:6px 6px 0 0;color:var(--mudo);font-weight:500}
+.abas span.on{background:var(--estrada);color:var(--papel)}
+.tela .corpo{padding:12px;display:grid;gap:10px}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
+.cartao{border:1px solid var(--linha);border-radius:8px;padding:6px 8px;display:grid}
+.cartao small{color:var(--mudo);font-size:11px}
+.cartao b{font-family:var(--f-disp);font-size:18px;font-variant-numeric:tabular-nums}
+.rola{overflow-x:auto}
+table.t{border-collapse:collapse;width:100%;font-size:12.5px}
+table.t th{text-align:left;font-weight:600;color:var(--mudo);font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:6px;border-bottom:1px solid var(--linha)}
+table.t td{padding:7px 6px;border-bottom:1px solid var(--linha);vertical-align:top}
+table.t td.n{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--f-mono);white-space:nowrap}
+table.t .sub{color:var(--mudo);font-size:11.5px}
+.bt{display:inline-block;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:6px;border:1px solid var(--linha);color:var(--tinta);background:var(--papel);white-space:nowrap}
+.bt.verm{background:var(--nao);border-color:var(--nao);color:var(--papel)}
+.bt.pri{background:var(--estrada);border-color:var(--estrada);color:var(--papel)}
+.filtros{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.filtros .campo{border:1px solid var(--linha);border-radius:6px;padding:3px 8px;color:var(--mudo);font-size:12px}
+.aviso{background:var(--estrada-2);color:var(--tinta);border-radius:8px;padding:8px 10px;font-size:12.5px}
+.aviso.av{background:var(--sinal-2)}
+.marca{outline:2px dashed var(--sinal);outline-offset:2px;border-radius:6px}
+.legenda{font-size:13px;color:var(--mudo);margin-top:8px}
+
+/* tabela de requisitos */
+.reqs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}
+.req{background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:12px 14px;display:grid;gap:4px;min-width:0}
+.req header{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.req b{font-family:var(--f-disp);font-size:15px}
+.req small{color:var(--mudo);font-size:13px;line-height:1.45}
+.req .de{font-size:12px;color:var(--estrada);font-weight:600}
+
+/* conta do acerto */
+.conta{background:var(--papel);border:1px solid var(--linha);border-radius:12px;padding:16px 18px;font-variant-numeric:tabular-nums}
+.conta .l{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--linha)}
+.conta .l span:last-child{font-family:var(--f-mono)}
+.conta .l.total{border-bottom:0;border-top:2px solid var(--tinta);margin-top:4px;font-weight:700;font-family:var(--f-disp);font-size:17px}
+.conta .l .menos{color:var(--nao)}
+
+/* roteiro */
+ol.roteiro{list-style:none;padding:0;margin:14px 0;display:grid;gap:8px;counter-reset:r;max-width:72ch}
+ol.roteiro li{counter-increment:r;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start;background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:10px 12px}
+ol.roteiro li::before{content:counter(r);font-family:var(--f-disp);font-weight:800;font-size:16px;width:28px;height:28px;border-radius:50%;background:var(--estrada);color:var(--papel);display:grid;place-items:center}
+ol.roteiro li small{display:block;color:var(--mudo);font-size:13px}
+
+.pend{display:grid;gap:10px;margin-top:12px}
+.pend div{background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:12px 14px;max-width:72ch}
+.pend b{font-family:var(--f-disp)}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--linha);color:var(--mudo);font-size:13px}
+
+@media (max-width:860px){
+  .pagina{grid-template-columns:minmax(0,1fr);gap:16px}
+  nav.indice{position:static}
+  nav.indice ol{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .duas{grid-template-columns:minmax(0,1fr)}
+  .fluxo{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .reqs{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+
+<div class="pagina">
+  <nav class="indice" aria-label="Índice">
+    <b>Neste guia</b>
+    <ol>
+      <li><a href="#entrar">Entrar</a></li>
+      <li><a href="#mes">Como o mês anda</a></li>
+      <li><a href="#requisitos">Requisitos</a></li>
+      <li><a href="#folgas">Folgas e Faltas</a></li>
+      <li><a href="#acerto">Acerto do mês</a></li>
+      <li><a href="#conta">Como a conta fecha</a></li>
+      <li><a href="#imprimir">Imprimir e fechar</a></li>
+      <li><a href="#regras">Regras</a></li>
+      <li><a href="#roteiro">Roteiro do fechamento</a></li>
+      <li><a href="#pendencias">Regras combinadas</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="abertura">
+      <span class="eyebrow">JR-Oper · /acerto · versão 7.16</span>
+      <h1>Guia do Acerto de Motoristas e Ajudantes</h1>
+      <p>O /acerto faz o que a 8003 (motorista) e a 8009 (ajudante) faziam: junta as cargas do mês, confere os requisitos, completa o garantido e imprime o acerto de cada um. Os dados vêm do Power BI e do próprio JR-Oper. Não é preciso importar planilha nenhuma.</p>
+      <div class="placa">
+        <span class="chip">Período: dia 26 ao dia 25</span>
+        <span class="chip">Requisitos e faltas pelo sistema a partir de dez/26</span>
+        <span class="chip sinal">Único lugar do JR-Oper que mostra R$</span>
+      </div>
+    </header>
+
+    <!-- 1 -->
+    <section id="entrar">
+      <span class="eyebrow">Passo 1</span>
+      <h2>Entrar</h2>
+      <div class="duas">
+        <div>
+          <p>Abra o endereço do JR-Oper com <code>/acerto</code> no fim. O usuário e a senha são <b>os mesmos do JR-Oper</b>; não existe senha nova.</p>
+          <p>Só três pessoas entram:</p>
+          <ul class="limpa">
+            <li><b>Tiago</b>: administrador. Faz tudo e é o único que reabre um mês fechado.</li>
+            <li><b>Victor Hugo</b> e <b>Paulo Silva</b>: editores. Analisam, lançam, imprimem e fecham o mês.</li>
+          </ul>
+          <p>A sessão dura 12 horas. Depois disso a tela pede o login de novo.</p>
+        </div>
+        <div class="tela" aria-hidden="true">
+          <div class="topo"><i></i><i></i><i></i><span>…/acerto</span></div>
+          <div class="corpo" style="padding:22px;gap:10px">
+            <b style="font-family:var(--f-disp);font-size:16px">Acerto de Motoristas</b>
+            <div class="filtros" style="display:grid;gap:6px">
+              <span class="campo">Usuário do JR-Oper</span>
+              <span class="campo">Senha do JR-Oper</span>
+            </div>
+            <span class="bt pri" style="justify-self:start">Entrar</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section id="mes">
+      <span class="eyebrow">Passo 2</span>
+      <h2>Como o mês anda</h2>
+      <p>O acerto de dezembro vai do dia <b>26/11 ao dia 25/12</b>. A carga entra pela <b>data do WinThor</b>, e só conta carga faturada e não cancelada.</p>
+      <div class="regua" aria-hidden="true">
+        <div class="barra"></div>
+        <span style="left:2%">26/11</span>
+        <span style="left:50%">Victor confere durante o mês</span>
+        <span style="left:97%">25/12</span>
+        <span class="b" style="left:97%">fecha</span>
+      </div>
+      <div class="fluxo">
+        <div class="etapa"><span class="n">automático</span><b>Power BI</b><small>Cargas, equipe, transbordo e compras. Atualiza às 06h30 e 13h30.</small></div>
+        <div class="etapa"><span class="n">automático</span><b>JR-Oper</b><small>Oc. Operacional, Controle de Viagens, Escala, Sinistros, Devoluções.</small></div>
+        <div class="etapa destaque"><span class="n">Victor</span><b>Requisitos e faltas</b><small>Confere, abona o que tem justificativa e lança o Acerto de caixa.</small></div>
+        <div class="etapa"><span class="n">sistema</span><b>Acerto do mês</b><small>Calcula cada pessoa: cargas, requisitos, garantido e total.</small></div>
+        <div class="etapa"><span class="n">Victor</span><b>Imprimir e fechar</b><small>Imprime para assinatura e fecha o mês, que fica congelado.</small></div>
+      </div>
+      <p>O trabalho do mês é quase todo da terceira etapa. O resto o sistema faz sozinho. Quanto mais a análise for feita ao longo do mês, mais rápido sai o fechamento no dia 25.</p>
+    </section>
+
+    <!-- 3 -->
+    <section id="requisitos">
+      <span class="eyebrow">Passo 3 · aba Requisitos</span>
+      <h2>Requisitos: o sistema aponta, o Victor decide</h2>
+      <p>O sistema lê o JR-Oper e monta a lista de ocorrências do mês. <b>Toda ocorrência entra como “Conta”.</b> Se tiver justificativa, o Victor clica em <b>Abona</b>, e ela deixa de contar. Cada clique fica registrado com o nome de quem fez e a hora.</p>
+
+      <div class="tela" aria-hidden="true">
+        <div class="topo"><i></i><i></i><i></i><span>…/acerto · Requisitos · dezembro/2026</span></div>
+        <div class="abas"><span>Acerto do mês</span><span>Regras</span><span class="on">Requisitos</span><span>Folgas e Faltas</span></div>
+        <div class="corpo">
+          <div class="cartoes">
+            <div class="cartao"><small>Ocorrências</small><b>34</b><small>33 contam · 1 abonada</small></div>
+            <div class="cartao"><small>Média de consumo</small><b>23</b><small>de 24</small></div>
+            <div class="cartao"><small>Prazo rota</small><b>4</b><small>de 4</small></div>
+            <div class="cartao"><small>Acerto de caixa</small><b>1</b><small>de 1</small></div>
+          </div>
+          <div class="filtros">
+            <span class="campo">Motoristas e ajudantes ▾</span><span class="campo">Todos os requisitos ▾</span>
+            <span class="campo marca">Ainda não analisadas ▾</span><span class="campo">Buscar nome</span>
+            <span class="bt pri marca" style="margin-left:auto">Lançar ocorrência</span>
+          </div>
+          <div class="rola"><table class="t">
+            <thead><tr><th>Pessoa</th><th>Requisito</th><th>Ocorrência</th><th>Situação</th></tr></thead>
+            <tbody>
+              <tr><td><b>MOTORISTA EXEMPLO A</b><div class="sub">motorista</div></td><td>Prazo rota</td>
+                <td>Voltou 21h40 depois da previsão<div class="sub">Escala × Controle de Viagens · previsto 03/12 19:00 · voltou 04/12 16:40</div></td>
+                <td><span class="bt verm">Conta</span> <span class="bt">Abona</span><div class="sub">padrão</div></td></tr>
+              <tr><td><b>MOTORISTA EXEMPLO B</b><div class="sub">motorista</div></td><td>Média de consumo</td>
+                <td>Teve 3 ocorrência(s) de motor ocioso no mês<div class="sub">Rastreador (CCO)</div></td>
+                <td><span class="bt">Conta</span> <span class="bt pri">Abona</span><div class="sub">Victor Hugo 05/12 09:12</div></td></tr>
+              <tr><td><b>MOTORISTA EXEMPLO C</b><div class="sub">motorista</div></td><td>Acerto de caixa</td>
+                <td>Diferença no acerto de caixa da carga 45xxx<div class="sub">Lançado por Victor Hugo</div></td>
+                <td><span class="bt verm">Conta</span> <span class="bt">Abona</span> <span class="sub">apagar</span></td></tr>
+            </tbody>
+          </table></div>
+        </div>
+      </div>
+      <p class="legenda">Tela de exemplo, com nomes fictícios. As partes tracejadas são as mais usadas no dia a dia.</p>
+
+      <h3>De onde vem cada requisito</h3>
+      <div class="reqs">
+        <div class="req"><header><b>Manutenção</b><span class="de">Controle de Viagens</span></header>
+          <small>Checklist de saída ou chegada “não iniciado”. Se a observação da viagem fala em falta de aparelho ou inconsistência, não conta.</small></div>
+        <div class="req"><header><b>Fusion</b><span class="de">Controle de Viagens + Oc. Operacional</span></header>
+          <small>Fusion “não iniciado” na viagem e desvio de rota (furo de cerca).</small></div>
+        <div class="req"><header><b>Sinistro &amp; conservação</b><span class="de">Sinistros + Oc. Operacional</span></header>
+          <small>Investigação de Sinistro e condutas de limpeza, avaria, atolamento, colisão.</small></div>
+        <div class="req"><header><b>Cuidado com pneus</b><span class="de">Oc. Operacional</span></header>
+          <small>Ocorrência com motivo de pneu. Pneu fora da Oc. Operacional: lançar à mão.</small></div>
+        <div class="req"><header><b>Média de consumo</b><span class="de">CCO + rastreador</span></header>
+          <small>Motor ocioso confirmado pela CCO e o total do rastreador no mês. Isenções da CCO aparecem no detalhe. Caminhões 3/4 ficam fora.</small></div>
+        <div class="req"><header><b>Devolução</b><span class="de">Devoluções (SAC)</span></header>
+          <small>Só ERRO MOTORISTA com <b>Desconto Aplicado = SIM</b>. Vale para o motorista e os ajudantes da carga. Se o gestor ainda não analisou, aparece um aviso amarelo no topo.</small></div>
+        <div class="req"><header><b>Prazo rota</b><span class="de">Escala × Controle de Viagens</span></header>
+          <small>Equipe que voltou mais de <b>15 h</b> depois da previsão de retorno da Escala. Vale para o motorista e os ajudantes. Falta descontada também gera Prazo rota (passo 4).</small></div>
+        <div class="req"><header><b>Acerto de caixa</b><span class="de">lançamento à mão</span></header>
+          <small>O Financeiro avisa, e o Victor lança pelo botão <b>Lançar ocorrência</b>. Serve também para qualquer requisito que o sistema não pega.</small></div>
+      </div>
+
+      <div class="nota"><b>Regra do SIM / NÃO.</b> Basta <b>uma</b> ocorrência que conta para o requisito ficar <b>NÃO</b> e a pessoa perder o valor daquele requisito. Duas ou três ocorrências do mesmo requisito não descontam mais. Abonar todas deixa o requisito em SIM.</div>
+
+      <h3>Dicas</h3>
+      <ul class="limpa">
+        <li>Use o filtro <b>“Ainda não analisadas”</b> para ver só o que ninguém olhou ainda.</li>
+        <li>O botão <b>Conta</b> também serve para desfazer um abono.</li>
+        <li>Lançamento feito à mão pode ser apagado; ocorrência que vem do sistema, não (abone, se for o caso).</li>
+        <li>Nome com a etiqueta <span class="chip nao">sem cadastro</span> é alguém que o sistema não achou no cadastro. Normalmente é nome digitado diferente no JR-Oper.</li>
+      </ul>
+    </section>
+
+    <!-- 4 -->
+    <section id="folgas">
+      <span class="eyebrow">Passo 4 · aba Folgas e Faltas</span>
+      <h2>Folgas e Faltas: descontar ou abonar</h2>
+      <div class="duas">
+        <div>
+          <p>Lista as <b>faltas</b> da Oc. Operacional e as <b>folgas</b> da Escala, com os dias que cada uma tira da pessoa.</p>
+          <ul class="limpa">
+            <li>Falta entra como <span class="chip nao">Descontar</span>. Com justificativa, o Victor marca <span class="chip ok">Abonar</span>.</li>
+            <li>Folga segue o que a Escala definiu.</li>
+            <li>Falta lançada num dia de folga aprovada conta só como folga.</li>
+          </ul>
+          <p>Cada falta descontada faz três coisas:</p>
+          <ul class="limpa">
+            <li>tira os dias do mês da pessoa;</li>
+            <li>diminui o garantido na mesma proporção;</li>
+            <li>soma 1 ocorrência em <b>Prazo rota</b> (e em <b>Pontualidade</b>, se for ajudante).</li>
+          </ul>
+          <p>Se algo precisar de ajuste fino, dá para corrigir os dias à mão no detalhe da pessoa, na aba Acerto do mês.</p>
+        </div>
+        <div class="tela" aria-hidden="true">
+          <div class="topo"><i></i><i></i><i></i><span>…/acerto · Folgas e Faltas</span></div>
+          <div class="abas"><span>Acerto do mês</span><span>Regras</span><span>Requisitos</span><span class="on">Folgas e Faltas</span></div>
+          <div class="corpo">
+            <div class="cartoes">
+              <div class="cartao"><small>Faltas</small><b>6</b></div>
+              <div class="cartao"><small>Folgas</small><b>18</b></div>
+              <div class="cartao"><small>Dias descontados</small><b>9</b></div>
+            </div>
+            <div class="rola"><table class="t">
+              <thead><tr><th>Pessoa</th><th>Tipo</th><th class="n">Dias</th><th>Decisão</th></tr></thead>
+              <tbody>
+                <tr><td><b>AJUDANTE EXEMPLO</b><div class="sub">falta 08/12, perdeu a viagem até 09/12</div></td><td>Falta</td><td class="n">2</td><td><span class="bt verm">Descontar</span> <span class="bt">Abonar</span></td></tr>
+                <tr><td><b>MOTORISTA EXEMPLO</b><div class="sub">atestado entregue</div></td><td>Falta</td><td class="n">1</td><td><span class="bt">Descontar</span> <span class="bt pri">Abonar</span></td></tr>
+                <tr><td><b>MOTORISTA EXEMPLO D</b><div class="sub">folga da Escala</div></td><td>Folga</td><td class="n">1</td><td><span class="chip">pela Escala</span></td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section id="acerto">
+      <span class="eyebrow">Passo 5 · aba Acerto do mês</span>
+      <h2>Acerto do mês: conferir cada pessoa</h2>
+      <p>É a aba que abre primeiro. Mostra o total do mês, a lista de motoristas e de ajudantes, e um detalhe ao clicar em cada nome.</p>
+      <div class="tela" aria-hidden="true">
+        <div class="topo"><i></i><i></i><i></i><span>…/acerto · Acerto do mês · dezembro/2026</span></div>
+        <div class="abas"><span class="on">Acerto do mês</span><span>Regras</span><span>Requisitos</span><span>Folgas e Faltas</span></div>
+        <div class="corpo">
+          <div class="aviso">Requisitos montados pelo sistema: 33 ocorrência(s) contando, 1 abonada(s). Confira e abone na aba Requisitos.</div>
+          <div class="cartoes">
+            <div class="cartao"><small>Motoristas</small><b>40</b></div>
+            <div class="cartao"><small>Ajudantes</small><b>31</b></div>
+            <div class="cartao"><small>Requisitos</small><b>R$ …</b></div>
+            <div class="cartao"><small>Garantido</small><b>R$ …</b></div>
+            <div class="cartao"><small>Total do mês</small><b>R$ …</b></div>
+            <div class="cartao"><small>Sem cadastro</small><b>2</b></div>
+          </div>
+          <div class="filtros"><span class="campo">Motoristas ▾</span><span class="campo">Buscar nome</span><span class="bt" style="margin-left:auto">Atualizar</span><span class="bt">Imprimir motoristas (40)</span><span class="bt pri">Fechar o mês</span></div>
+          <div class="rola"><table class="t">
+            <thead><tr><th>Pessoa</th><th class="n">Cargas</th><th class="n">Peso (t)</th><th>Requisitos</th><th class="n">Total</th></tr></thead>
+            <tbody>
+              <tr class="marca"><td><b>MOTORISTA EXEMPLO A</b><div class="sub">Motorista padrão</div></td><td class="n">22</td><td class="n">96,4</td><td><span class="chip nao">Prazo rota NÃO</span></td><td class="n">R$ …</td></tr>
+              <tr><td><b>MOTORISTA EXEMPLO B</b><div class="sub">Motorista padrão</div></td><td class="n">19</td><td class="n">62,1</td><td><span class="chip ok">todos SIM</span></td><td class="n">R$ …</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+      </div>
+      <p class="legenda">Clique na linha para abrir o detalhe da pessoa.</p>
+
+      <h3>O que tem no detalhe da pessoa</h3>
+      <ul class="limpa">
+        <li><b>Cargas e compras, uma a uma</b>: data, número, rota, peso e valor.</li>
+        <li><b>Requisitos</b>: cada um com SIM ou NÃO e o valor pago.</li>
+        <li><b>Dias no mês</b> e o campo <b>Ajustar dias</b>, para corrigir à mão.</li>
+        <li><b>Garantido</b>: quanto faltou para a tonelagem garantida e quanto foi completado.</li>
+        <li><b>Ajuda extra</b>: valor e motivo, lançados pelo Victor.</li>
+        <li><b>Avisos</b>: coisas para olhar antes de pagar.</li>
+      </ul>
+      <div class="nota"><b>Quem não aparece.</b> Os desligados durante o mês ficam fora, pela Relação da Folha. As cargas do <b>código 89 (Terceiros)</b>, quando o cliente vem buscar na porta, não vão para ninguém; o cartão Total do mês mostra quantas foram.</div>
+      <div class="nota"><b>Novato sem código no WinThor.</b> Fica fora do acerto até ser cadastrado no WinThor. Para ninguém passar despercebido, a tela mostra um aviso amarelo, <b>“Viajou sem carga no WinThor”</b>, com quem aparece no Controle de Viagens do período mas não tem carga no código dele. Ao lado de cada nome aparece com quem a carga está no WinThor:</div>
+      <ul class="limpa">
+        <li><b>Carga com outra pessoa:</b> o nome foi lançado errado na viagem. Exemplo real de outubro: “EDSON ARRUDA” escolhido no lugar de EDSON VELOSO MENDES. Corrigir a viagem no Controle de Viagens.</li>
+        <li><b>Novato:</b> cadastrar no WinThor assim que possível. O acerto sai quando a carga estiver no código dele.</li>
+      </ul>
+      <p>Carreteiro que puxa transbordo (Célio, Fagno) não cai no aviso: no WinThor ele está como motorista do transbordo e recebe por essas cargas.</p>
+    </section>
+
+    <!-- 6 -->
+    <section id="conta">
+      <span class="eyebrow">Por dentro</span>
+      <h2>Como a conta fecha</h2>
+      <div class="duas">
+        <div>
+          <p>O total de cada pessoa é a soma de seis partes:</p>
+          <ul class="limpa">
+            <li><b>Cargas</b>: peso × R$/t da rota, pela faixa do WinThor. Perfis especiais (carreteiro, carne, transbordo, lombador) usam o próprio valor.</li>
+            <li><b>Compras</b>: nota de entrada ligada ao motorista pelo CPF. TO a R$ 350/t e GO a R$ 500/t.</li>
+            <li><b>Bônus por entrega</b>, para motorista.</li>
+            <li><b>Requisitos</b>: cada requisito em SIM paga o valor da matriz.</li>
+            <li><b>Garantido</b>: se a pessoa não chegou à tonelagem garantida, a diferença é paga pelo R$/t médio do mês. A garantia é proporcional aos dias no mês.</li>
+            <li><b>Ajuda extra</b>, quando lançada.</li>
+          </ul>
+          <h3>Valor dos requisitos (matriz de 2026)</h3>
+          <div class="rola"><table class="t">
+            <thead><tr><th>Requisito</th><th class="n">Motorista</th><th class="n">Ajudante</th></tr></thead>
+            <tbody>
+              <tr><td>Prazo rota</td><td class="n">400</td><td class="n">100</td></tr>
+              <tr><td>Fusion</td><td class="n">400</td><td class="n">—</td></tr>
+              <tr><td>Manutenção</td><td class="n">200</td><td class="n">—</td></tr>
+              <tr><td>Sinistro &amp; conservação</td><td class="n">200</td><td class="n">—</td></tr>
+              <tr><td>Cuidado com pneus</td><td class="n">100</td><td class="n">—</td></tr>
+              <tr><td>Média de consumo</td><td class="n">100</td><td class="n">—</td></tr>
+              <tr><td>Acerto de caixa</td><td class="n">100</td><td class="n">—</td></tr>
+              <tr><td>Devolução</td><td class="n">100</td><td class="n">100</td></tr>
+              <tr><td>Pontualidade</td><td class="n">—</td><td class="n">100</td></tr>
+              <tr><td><b>Tudo SIM</b></td><td class="n"><b>1.600</b></td><td class="n"><b>300</b></td></tr>
+            </tbody>
+          </table></div>
+          <p class="legenda">Perfil padrão. Alguns perfis não têm todos os requisitos (o transbordo, por exemplo, não tem Caixa, Devolução e Fusion).</p>
+        </div>
+        <div>
+          <div class="conta">
+            <span class="eyebrow">Exemplo didático</span>
+            <p style="margin:6px 0 10px;font-size:14px;color:var(--mudo)">Motorista padrão, garantia de 70 t, 27 dias no mês (3 dias de falta descontados), levou 55 t. Valores inventados só para mostrar a conta.</p>
+            <div class="l"><span>Cargas (55 t)</span><span>R$ 4.400,00</span></div>
+            <div class="l"><span>Bônus por entrega</span><span>R$ 120,00</span></div>
+            <div class="l"><span>Requisitos (tudo SIM = 1.600)</span><span>R$ 1.600,00</span></div>
+            <div class="l"><span class="menos">− Prazo rota NÃO (veio da falta)</span><span class="menos">− R$ 400,00</span></div>
+            <div class="l"><span>Garantia: 70 t × 27/30 = 63 t</span><span></span></div>
+            <div class="l"><span>Garantido: (63 − 55) t × R$ 80/t médio</span><span>R$ 640,00</span></div>
+            <div class="l"><span>Ajuda extra</span><span>R$ 0,00</span></div>
+            <div class="l total"><span>Total</span><span>R$ 6.360,00</span></div>
+          </div>
+          <p class="legenda">R$/t médio = valor das cargas ÷ peso levado (4.400 ÷ 55 = 80).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section id="imprimir">
+      <span class="eyebrow">Passo 6</span>
+      <h2>Imprimir e fechar o mês</h2>
+      <div class="duas">
+        <div>
+          <h3 style="margin-top:0">Imprimir</h3>
+          <p>Cada pessoa sai numa página A4, no mesmo formato da 8003/8009: requisitos, cargas, resumo e espaço para assinatura.</p>
+          <ul class="limpa">
+            <li><b>Imprimir</b> no detalhe: só aquela pessoa.</li>
+            <li><b>Imprimir motoristas</b> ou <b>Imprimir ajudantes</b>: a lista filtrada.</li>
+            <li><b>Imprimir todos</b>: o mês inteiro.</li>
+          </ul>
+          <p>Para gerar PDF, escolha <b>Salvar como PDF</b> na caixa de impressão.</p>
+        </div>
+        <div>
+          <h3 style="margin-top:0">Fechar o mês</h3>
+          <p>Depois de conferir e imprimir, clique em <b>Fechar o mês</b>. O sistema grava uma foto do acerto de cada pessoa e trava o mês: as regras, os requisitos, as faltas e a ajuda extra daquele mês não mudam mais.</p>
+          <p>Se precisar corrigir, só o <b>Tiago</b> reabre, e só o último mês fechado, escrevendo o motivo. A foto anterior fica guardada no histórico.</p>
+          <div class="nota"><b>Antes de fechar</b>, o sistema mostra o total e avisa o que merece um olhar: nenhuma ocorrência analisada na aba Requisitos, pessoas com aviso, nenhuma ajuda extra lançada ou erro na última leitura do Power BI.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section id="regras">
+      <span class="eyebrow">Configuração</span>
+      <h2>Regras: a matriz de valores</h2>
+      <p>A aba <b>Regras</b> guarda tudo que define valor. Toda mudança vale <b>a partir de um mês</b> e fica no histórico com quem alterou, o antes e o depois. Mês fechado não aceita mudança.</p>
+      <div class="rola"><table class="t" style="max-width:760px">
+        <thead><tr><th>Subaba</th><th>O que tem</th></tr></thead>
+        <tbody>
+          <tr><td><b>Perfis</b></td><td>Motorista padrão, carreteiro (11%), carne, transbordo, ajudante padrão, lombador, faixa 1: garantia, valores e requisitos de cada um.</td></tr>
+          <tr><td><b>Pessoas</b></td><td>Qual perfil cada pessoa usa, quando não é o padrão.</td></tr>
+          <tr><td><b>Rotas</b> e <b>Faixas</b></td><td>R$/t de cada rota pela faixa do WinThor.</td></tr>
+          <tr><td><b>Compras</b></td><td>Valor por tonelada da compra (TO e GO).</td></tr>
+          <tr><td><b>Parâmetros</b></td><td>Tolerância do Prazo rota (15 h), toneladas do transbordo e da carne, mês em que os requisitos e as faltas passaram a vir do sistema.</td></tr>
+          <tr><td><b>Histórico</b></td><td>Tudo o que foi alterado, por quem e quando.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- 9 -->
+    <section id="roteiro">
+      <span class="eyebrow">Resumo prático</span>
+      <h2>Roteiro do fechamento</h2>
+      <ol class="roteiro">
+        <li><div><b>Toda semana, olhar a aba Requisitos</b><small>Filtro “Ainda não analisadas”. Abonar o que tem justificativa.</small></div></li>
+        <li><div><b>Lançar o Acerto de caixa</b><small>Assim que o Financeiro avisar. Botão Lançar ocorrência, requisito Acerto de caixa.</small></div></li>
+        <li><div><b>Cobrar as devoluções pendentes com o gestor</b><small>Sem a marcação “Desconto Aplicado = SIM” a devolução não entra.</small></div></li>
+        <li><div><b>Decidir as faltas</b><small>Aba Folgas e Faltas: Descontar ou Abonar.</small></div></li>
+        <li><div><b>No dia 25, conferir o Acerto do mês</b><small>Ler os avisos, olhar o cartão Sem cadastro, lançar ajuda extra se houver.</small></div></li>
+        <li><div><b>Imprimir</b><small>Imprimir todos, ou por função. Salvar como PDF se precisar do arquivo.</small></div></li>
+        <li><div><b>Fechar o mês</b><small>Depois disso, só o Tiago reabre.</small></div></li>
+      </ol>
+    </section>
+
+    <!-- 10 -->
+    <section id="pendencias">
+      <span class="eyebrow">Decidido</span>
+      <h2>Regras combinadas</h2>
+      <div class="pend">
+        <div><b>Bônus em dobro da 8003: corrigido.</b> A 8003 somava o bônus por entrega de novo dentro do garantido quando o motorista não batia a garantia. Era injusto com quem bate a garantia. O /acerto paga o bônus uma vez só, para todos.</div>
+        <div><b>Prazo rota do ajudante.</b> Mesma regra do motorista: volta mais de 15 h depois da previsão da Escala ou falta descontada.</div>
+        <div><b>Pontualidade do ajudante.</b> Só quando o próprio ajudante tem falta descontada.</div>
+        <div><b>Terceiros (código 89).</b> Cliente que retira na porta. A carga não vai para ninguém.</div>
+        <div><b>Novatos.</b> Ficam fora até ter código no WinThor; a tela avisa para cadastrar o quanto antes.</div>
+        <div><b>Fora do escopo (30/11).</b> O peso devolvido não é descontado do peso das cargas, e não haverá painel de divergências JR-Oper × Power BI.</div>
+      </div>
+    </section>
+
+    <footer>Guia do /acerto, versão 7.16.0, 01/12/2026. As telas são desenhos de exemplo com nomes e valores fictícios; os números reais estão no sistema.</footer>
+  </main>
+</div>
