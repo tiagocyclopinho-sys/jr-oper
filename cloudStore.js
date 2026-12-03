@@ -3443,7 +3443,7 @@ class CloudStore {
 //                        nenhum aparelho e mandado atualizar.
 //   store.js          -> todo aparelho loga migracao de versao a cada
 //                        abertura, para sempre.
-CloudStore.BUILD = "botoes-medida-texto-com-enter-7.16.3";
+CloudStore.BUILD = "produto-sem-validade-7.18.0";
 
 // =================================================================
 // CATÁLOGO — as duas tabelas que NÃO passam pelo MAPA_TABELAS
@@ -3509,11 +3509,13 @@ CloudStore.COLUNAS_POR_TABELA = {
     booleano: ['is_deleted'],
     data:     ['deleted_at']
   },
+  // sem_validade* (7.18.0, migration 97): produto sem data de validade,
+  // marcado pelo supervisor na conferência do CD.
   produtos: {
-    texto:    ['codigo_produto', 'descricao', 'categoria', 'deleted_by_nome'],
+    texto:    ['codigo_produto', 'descricao', 'categoria', 'deleted_by_nome', 'sem_validade_por'],
     numero:   ['valor_unitario_padrao', 'deleted_by_usuario_id'],
-    booleano: ['is_deleted'],
-    data:     ['deleted_at']
+    booleano: ['is_deleted', 'sem_validade'],
+    data:     ['deleted_at', 'sem_validade_em']
   },
   // retencoes_frota (10/09/2026) — o motivo 1 acima pela terceira vez.
   //
@@ -3539,8 +3541,11 @@ CloudStore.COLUNAS_POR_TABELA = {
     // ocorrência em rota. Só no banco, sem campo na tela.
     numero:   ['veiculo_id', 'ocorrencia_rota_id'],
     booleano: ['is_deleted'],
+    // data_parada_prevista e parada_confirmada_em: preventiva agendada
+    // (7.17.0, migration 96).
     data:     ['data_parada', 'data_previsao', 'data_liberacao', 'criado_em',
-               'deleted_at', 'atualizado_em']
+               'deleted_at', 'atualizado_em', 'data_parada_prevista',
+               'parada_confirmada_em']
   },
   // As três tabelas da reorganização do CD (11/09/2026, migration 44) já
   // nascem com lista branca — a lição do Bloco 0 do plano: campo que o JS
