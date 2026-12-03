@@ -4395,8 +4395,62 @@ class Store {
       codigo_produto: String(p.codigo_produto || p.id),
       descricao: String(p.descricao || '').toUpperCase(),
       categoria: p.categoria || 'Frios/Carnes',
-      valor_unitario_padrao: p.valor_unitario_padrao || 0
+      valor_unitario_padrao: p.valor_unitario_padrao || 0,
+      sem_validade: p.sem_validade === true,
+      sem_validade_por: p.sem_validade_por || null,
+      sem_validade_em: p.sem_validade_em || null
     }));
+  }
+
+  // ===== PRODUTO SEM VALIDADE (7.18.0, migration 97) =====
+  // Copo, papel, pano etc. não têm data de validade e o CD inventava uma na
+  // conferência. A marca fica no CADASTRO do produto (vale para as próximas
+  // devoluções do mesmo código) e quem marca é o supervisor, na própria
+  // conferência. Viaja pelo delta do catálogo, como qualquer edição de produto.
+  //
+  // Acha o produto do cadastro a partir de um item de devolução/avulso
+  // (produto_id, código) ou de um código digitado.
+  acharProdutoDoItem(itemOuCodigo) {
+    const lista = (this.data.produtos || []).filter(p => p && !p.is_deleted);
+    if (itemOuCodigo === null || itemOuCodigo === undefined) return null;
+    const norm = v => String(v ?? '').trim().toUpperCase();
+    if (typeof itemOuCodigo !== 'object') {
+      const c = norm(itemOuCodigo);
+      if (!c) return null;
+      return lista.find(p => norm(p.codigo_produto) === c) || lista.find(p => norm(p.id) === c) || null;
+    }
+    const it = itemOuCodigo;
+    const cod = norm(it.produto_codigo || it.codigo_produto);
+    if (it.produto_id !== undefined && it.produto_id !== null && it.produto_id !== '') {
+      const porId = lista.find(p => String(p.id) === String(it.produto_id));
+      if (porId) return porId;
+    }
+    if (cod) return lista.find(p => norm(p.codigo_produto) === cod) || lista.find(p => norm(p.id) === cod) || null;
+    return null;
+  }
+
+  produtoSemValidade(itemOuCodigo) {
+    const p = this.acharProdutoDoItem(itemOuCodigo);
+    return !!(p && p.sem_validade === true);
+  }
+
+  // Marca ou desmarca. Devolve o produto alterado, ou null se o código não
+  // está no cadastro. Desmarcar grava `false` de propósito (não apaga o
+  // campo): sem o campo o registro voltaria a ser igual à planilha, sairia
+  // do delta e a nuvem continuaria com `true`.
+  marcarProdutoSemValidade(itemOuCodigo, valor) {
+    const p = this.acharProdutoDoItem(itemOuCodigo);
+    if (!p) return null;
+    const novo = valor === true;
+    if ((p.sem_validade === true) === novo && p.sem_validade !== undefined) return p;
+    const quando = agoraIsoBrasilia();
+    p.sem_validade = novo;
+    p.sem_validade_por = (this.currentUser && this.currentUser.nome) || 'SISTEMA';
+    p.sem_validade_em = quando;
+    p.atualizado_em = quando;
+    this.marcarCatalogoSujo();
+    this.save();
+    return p;
   }
 
   // ===== RESET GLOBAL DE TREINAMENTO =====

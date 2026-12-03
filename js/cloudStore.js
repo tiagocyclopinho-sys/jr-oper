@@ -3443,7 +3443,7 @@ class CloudStore {
 //                        nenhum aparelho e mandado atualizar.
 //   store.js          -> todo aparelho loga migracao de versao a cada
 //                        abertura, para sempre.
-CloudStore.BUILD = "preventiva-agendada-7.17.0";
+CloudStore.BUILD = "produto-sem-validade-7.18.0";
 
 // =================================================================
 // CATÁLOGO — as duas tabelas que NÃO passam pelo MAPA_TABELAS
@@ -3509,11 +3509,13 @@ CloudStore.COLUNAS_POR_TABELA = {
     booleano: ['is_deleted'],
     data:     ['deleted_at']
   },
+  // sem_validade* (7.18.0, migration 97): produto sem data de validade,
+  // marcado pelo supervisor na conferência do CD.
   produtos: {
-    texto:    ['codigo_produto', 'descricao', 'categoria', 'deleted_by_nome'],
+    texto:    ['codigo_produto', 'descricao', 'categoria', 'deleted_by_nome', 'sem_validade_por'],
     numero:   ['valor_unitario_padrao', 'deleted_by_usuario_id'],
-    booleano: ['is_deleted'],
-    data:     ['deleted_at']
+    booleano: ['is_deleted', 'sem_validade'],
+    data:     ['deleted_at', 'sem_validade_em']
   },
   // retencoes_frota (10/09/2026) — o motivo 1 acima pela terceira vez.
   //

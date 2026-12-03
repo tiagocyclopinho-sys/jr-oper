@@ -11318,7 +11318,7 @@ function getItensDestinadosFiltrados() {
             placa: d.veiculo_placa,
             data_entrada: d.data_entrada_cd || d.criado_em,
             destino: item.destino_item || d.destino_cd || 'ESTOQUE_REUTILIZACAO',
-            validade: item.data_validade || '—',
+            validade: item.data_validade || (db.produtoSemValidade && db.produtoSemValidade(item) ? 'SEM VALIDADE' : '—'),
             observacao: item.observacao || '—',
             status_negociacao: item.status_negociacao || 'EM_NEGOCIACAO'
           });
@@ -11337,7 +11337,7 @@ function getItensDestinadosFiltrados() {
       placa: '—',
       data_entrada: item.criado_em,
       destino: item.destino_item || 'ESTOQUE_REUTILIZACAO',
-      validade: item.data_validade || '—',
+      validade: item.data_validade || (db.produtoSemValidade && db.produtoSemValidade(item) ? 'SEM VALIDADE' : '—'),
       observacao: item.observacao || '—',
       status_negociacao: item.status_negociacao || 'EM_NEGOCIACAO'
     });
@@ -12807,6 +12807,10 @@ function abrirModalItemAvulso() {
             <div>
               <label class="block font-bold text-slate-300 mb-1">Data Validade</label>
               <input type="date" id="avulso-validade" class="w-full bg-slate-800 border border-slate-700 text-white rounded p-2">
+              <label id="avulso-semval-box" class="hidden flex items-start gap-1.5 mt-1 text-[10px] text-slate-400 cursor-pointer" title="Vale para o produto no cadastro: as próximas devoluções deste código já vêm sem data.">
+                <input type="checkbox" id="avulso-semval" data-inicial="0" onchange="toggleValidadeAvulso()" class="mt-0.5">
+                <span>📭 Produto sem validade <span id="avulso-semval-quem" class="text-slate-500"></span></span>
+              </label>
             </div>
           </div>
 
@@ -12900,6 +12904,31 @@ function autoFillProdutoAvulso(val) {
     const descEl = document.getElementById('avulso-desc');
     if (descEl) descEl.value = match.descricao;
   }
+  // 7.18.0: a caixinha "sem validade" só aparece para produto do cadastro,
+  // já marcada se ele estiver marcado.
+  const box = document.getElementById('avulso-semval-box');
+  const chk = document.getElementById('avulso-semval');
+  const quem = document.getElementById('avulso-semval-quem');
+  if (box && chk) {
+    const semVal = !!(match && match.sem_validade === true);
+    box.classList.toggle('hidden', !match);
+    chk.checked = semVal;
+    chk.dataset.inicial = semVal ? '1' : '0';
+    if (quem) quem.textContent = semVal && match.sem_validade_por ? `— marcado por ${match.sem_validade_por}` : '';
+    toggleValidadeAvulso();
+  }
+}
+
+function toggleValidadeAvulso() {
+  const chk = document.getElementById('avulso-semval');
+  const inp = document.getElementById('avulso-validade');
+  const box = document.getElementById('avulso-semval-box');
+  if (!chk || !inp) return;
+  const semVal = chk.checked && !(box && box.classList.contains('hidden'));
+  inp.disabled = semVal;
+  inp.classList.toggle('opacity-50', semVal);
+  if (semVal) inp.value = '';
+  if (box) box.classList.toggle('text-sky-300', semVal);
 }
 
 async function handleSalvarItemAvulso(e) {
@@ -12908,12 +12937,23 @@ async function handleSalvarItemAvulso(e) {
   const cod = document.getElementById('avulso-cod')?.value?.trim();
   const desc = document.getElementById('avulso-desc')?.value?.trim();
   const qtd = document.getElementById('avulso-qtd')?.value;
-  const validade = document.getElementById('avulso-validade')?.value;
+  const chkSemVal = document.getElementById('avulso-semval');
+  const boxSemVal = document.getElementById('avulso-semval-box');
+  const semVal = !!(chkSemVal && chkSemVal.checked && boxSemVal && !boxSemVal.classList.contains('hidden'));
+  const validade = semVal ? '' : document.getElementById('avulso-validade')?.value;
   const destino = document.getElementById('avulso-destino')?.value;
   const obs = document.getElementById('avulso-obs')?.value;
 
   if (!motivo) { alert('⚠️ Informe o motivo do item avulso.'); return; }
   if (!desc) { alert('⚠️ Informe a descrição do produto.'); return; }
+
+  // 7.18.0: marcar/desmarcar no cadastro do produto, com o aviso.
+  if (chkSemVal && boxSemVal && !boxSemVal.classList.contains('hidden')
+      && semVal !== (chkSemVal.dataset.inicial === '1')) {
+    const itemRef = { produto_codigo: cod, produto_descricao: desc };
+    if (!confirmarMudancaSemValidade([{ item: itemRef, para: semVal }])) return;
+    db.marcarProdutoSemValidade(cod, semVal);
+  }
 
   const res = db.addItemAvulsoDestinacao({
     produto_codigo: cod,
@@ -13347,7 +13387,7 @@ function openCdModal(devId, { edicao = false } = {}) {
   const itensHtml = temItens ? `
     <div class="bg-slate-950 p-3 rounded-lg border border-slate-700 space-y-3">
       <div class="font-bold text-emerald-400 text-xs mb-1 uppercase tracking-wider">📦 Defina o destino de cada produto individualmente:</div>
-      ${dev.itens.map((item, idx) => { const p = pre(item); return `
+      ${dev.itens.map((item, idx) => { const p = pre(item); const prodCad = db.acharProdutoDoItem ? db.acharProdutoDoItem(item) : null; const semVal = !!(prodCad && prodCad.sem_validade === true); const travaData = semValidade(p.destino) || semVal; return `
         <div class="p-3 bg-slate-900 rounded-lg border border-slate-800 space-y-2" id="item-card-${idx}">
           <div class="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
             <div class="flex-1 text-xs">
@@ -13373,9 +13413,15 @@ function openCdModal(devId, { edicao = false } = {}) {
               </select>
             </div>
 
-            <div id="validade-box-${idx}" class="${semValidade(p.destino) ? 'opacity-50' : ''}">
-              <label class="block text-[10px] text-emerald-400 font-bold mb-1">Data de Validade *</label>
-              <input type="date" id="item-validade-${idx}" value="${escAttr(p.validade)}" ${semValidade(p.destino) ? '' : 'required'} class="w-full bg-slate-800 border border-emerald-600 text-white font-bold rounded p-1.5 text-xs">
+            <div>
+              <div id="validade-box-${idx}" class="${travaData ? 'opacity-50' : ''}">
+                <label class="block text-[10px] text-emerald-400 font-bold mb-1">Data de Validade *</label>
+                <input type="date" id="item-validade-${idx}" value="${semVal ? '' : escAttr(p.validade)}" ${travaData ? '' : 'required'} ${semVal ? 'disabled' : ''} class="w-full bg-slate-800 border border-emerald-600 text-white font-bold rounded p-1.5 text-xs">
+              </div>
+              ${prodCad ? `<label class="flex items-start gap-1.5 mt-1 text-[10px] cursor-pointer ${semVal ? 'text-sky-300' : 'text-slate-400'}" title="Vale para o produto no cadastro: as próximas devoluções deste código já vêm sem data.">
+                <input type="checkbox" id="item-semval-${idx}" data-inicial="${semVal ? '1' : '0'}" ${semVal ? 'checked' : ''} onchange="toggleValidadeExigencia(${idx})" class="mt-0.5">
+                <span>📭 Produto sem validade${semVal && prodCad.sem_validade_por ? ` <span class="text-slate-500">— marcado por ${escAttr(prodCad.sem_validade_por)}${prodCad.sem_validade_em ? ` em ${new Date(prodCad.sem_validade_em).toLocaleDateString('pt-BR')}` : ''}</span>` : ''}</span>
+              </label>` : ''}
             </div>
           </div>
 
@@ -13443,8 +13489,11 @@ function toggleValidadeExigencia(idx) {
   const dest = document.getElementById(`item-destino-${idx}`)?.value;
   const valBox = document.getElementById(`validade-box-${idx}`);
   const valInput = document.getElementById(`item-validade-${idx}`);
+  // 7.18.0: produto marcado como sem validade trava a data, qualquer destino.
+  const semVal = !!document.getElementById(`item-semval-${idx}`)?.checked;
   if (valBox && valInput) {
-    if (dest === 'AVARIA_DESCARTE' || dest === 'RENEGOCIADO_ROTA' || dest === 'FALTA_SEM_RETORNO') {
+    valInput.disabled = semVal;
+    if (semVal || dest === 'AVARIA_DESCARTE' || dest === 'RENEGOCIADO_ROTA' || dest === 'FALTA_SEM_RETORNO') {
       valBox.classList.add('opacity-50');
       valInput.required = false;
       valInput.value = '';
@@ -13453,6 +13502,27 @@ function toggleValidadeExigencia(idx) {
       valInput.required = true;
     }
   }
+}
+
+// Confirmação antes de mudar o cadastro (7.18.0). `mudancas` = [{ item, para }].
+// É aqui que o supervisor é alertado: a marca vale para todas as próximas
+// devoluções do produto, e o WinThor continua cobrando a validade.
+function confirmarMudancaSemValidade(mudancas) {
+  if (!mudancas.length) return true;
+  const nome = m => `[${m.item.produto_codigo || m.item.codigo_produto || '?'}] ${m.item.produto_descricao || m.item.descricao || 'Produto'}`;
+  const marcar = mudancas.filter(m => m.para).map(nome);
+  const desmarcar = mudancas.filter(m => !m.para).map(nome);
+  let txt = '';
+  if (marcar.length) {
+    txt += `📭 Vou marcar no CADASTRO como PRODUTO SEM VALIDADE:\n• ${marcar.join('\n• ')}\n\n`
+      + `Isso vale para TODAS as próximas devoluções destes códigos: a data deixa de ser pedida.\n`
+      + `⚠️ Confira no WinThor antes. Produto frio, resfriado, congelado ou alimento SEMPRE tem validade — se marcar errado, o estoque fica sem data e quem responde é o setor.\n\n`;
+  }
+  if (desmarcar.length) {
+    txt += `📅 Vou DESMARCAR (volta a exigir a data de validade):\n• ${desmarcar.join('\n• ')}\n\n`;
+  }
+  txt += `Seu nome fica registrado na marcação. Confirmar?`;
+  return confirm(txt);
 }
 
 function getValorUnitarioProduto(item, dev = null) {
@@ -13541,12 +13611,17 @@ function handleCdModalSubmit(e, devId, edicao = false) {
   const itensDestinos = [];
   const itensDivergentes = [];
   let destinoPrincipal = 'ESTOQUE_REUTILIZACAO';
+  const mudancasSemValidade = [];
 
   if (dev && dev.itens && dev.itens.length > 0) {
     for (let idx = 0; idx < dev.itens.length; idx++) {
       const item = dev.itens[idx];
       const dest = document.getElementById(`item-destino-${idx}`)?.value || 'ESTOQUE_REUTILIZACAO';
-      const validade = document.getElementById(`item-validade-${idx}`)?.value || '';
+      // 7.18.0: produto sem validade grava a data vazia, sem pedir.
+      const chkSemVal = document.getElementById(`item-semval-${idx}`);
+      const semVal = !!(chkSemVal && chkSemVal.checked);
+      if (chkSemVal && semVal !== (chkSemVal.dataset.inicial === '1')) mudancasSemValidade.push({ item, para: semVal });
+      const validade = semVal ? '' : (document.getElementById(`item-validade-${idx}`)?.value || '');
       const obsGeral = document.getElementById(`item-obs-geral-${idx}`)?.value || '';
 
       if (idx === 0) destinoPrincipal = dest;
@@ -13554,7 +13629,7 @@ function handleCdModalSubmit(e, devId, edicao = false) {
       // Validação de data de validade condicional. Fora Descarte e
       // Renegociado em Rota, agora também Falta — Não Retorna Produto:
       // não existe embalagem na mão do conferente para ler a data.
-      if (dest !== 'AVARIA_DESCARTE' && dest !== 'RENEGOCIADO_ROTA' && dest !== 'FALTA_SEM_RETORNO' && !validade) {
+      if (!semVal && dest !== 'AVARIA_DESCARTE' && dest !== 'RENEGOCIADO_ROTA' && dest !== 'FALTA_SEM_RETORNO' && !validade) {
         alert(`Por favor, preencha a Data de Validade para o item: ${item.produto_descricao || 'Produto'}`);
         return;
       }
@@ -13590,6 +13665,11 @@ function handleCdModalSubmit(e, devId, edicao = false) {
       }
     }
   }
+
+  // Cadastro do produto (7.18.0): pergunta antes de gravar qualquer coisa;
+  // Cancelar mantém o modal aberto e nada muda.
+  if (!confirmarMudancaSemValidade(mudancasSemValidade)) return;
+  mudancasSemValidade.forEach(m => db.marcarProdutoSemValidade(m.item, m.para));
 
   if (edicao) {
     salvarCorrecaoConferenciaCd(devId, dev, destinoPrincipal, itensDestinos, itensDivergentes);
@@ -21616,9 +21696,9 @@ function renderCadSubTabContent() {
         </form>
         <div class="overflow-x-auto max-h-80 overflow-y-auto">
           <table class="w-full text-left text-xs">
-            <thead class="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0"><tr><th class="p-2">Código</th><th class="p-2">Descrição</th><th class="p-2 hidden sm:table-cell">Categoria</th><th class="p-2 text-right">Ação</th></tr></thead>
+            <thead class="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0"><tr><th class="p-2">Código</th><th class="p-2">Descrição</th><th class="p-2 hidden sm:table-cell">Categoria</th><th class="p-2">Validade</th><th class="p-2 text-right">Ação</th></tr></thead>
             <tbody class="divide-y divide-slate-800">
-              ${(db.data.produtos||[]).filter(p=>!p.is_deleted).map(p=>`<tr class="hover:bg-slate-800/40"><td class="p-2 font-bold text-emerald-400">${p.codigo_produto}</td><td class="p-2 text-white text-[11px]">${p.descricao}</td><td class="p-2 text-slate-400 hidden sm:table-cell text-[10px]">${p.categoria||'—'}</td><td class="p-2 text-right"><button onclick="deleteCad('produtos','${p.id}')" class="text-red-400 hover:text-red-300 text-[10px]">Excluir</button></td></tr>`).join('')}
+              ${(db.data.produtos||[]).filter(p=>!p.is_deleted).sort((a,b)=>(b.sem_validade===true)-(a.sem_validade===true)).map(p=>`<tr class="hover:bg-slate-800/40"><td class="p-2 font-bold text-emerald-400">${p.codigo_produto}</td><td class="p-2 text-white text-[11px]">${p.descricao}</td><td class="p-2 text-slate-400 hidden sm:table-cell text-[10px]">${p.categoria||'—'}</td><td class="p-2 text-[10px] whitespace-nowrap">${p.sem_validade===true ? `<span class="text-sky-300 font-bold" title="${escEsc(p.sem_validade_por||'')}${p.sem_validade_em ? ' em ' + new Date(p.sem_validade_em).toLocaleDateString('pt-BR') : ''}">📭 Sem validade</span> <button onclick="cadAlternarSemValidade('${p.id}')" class="text-slate-400 hover:text-white underline ml-1">desmarcar</button>` : `<button onclick="cadAlternarSemValidade('${p.id}')" class="text-slate-500 hover:text-sky-300 underline">marcar sem validade</button>`}</td><td class="p-2 text-right"><button onclick="deleteCad('produtos','${p.id}')" class="text-red-400 hover:text-red-300 text-[10px]">Excluir</button></td></tr>`).join('')}
             </tbody>
           </table>
         </div>
@@ -21735,6 +21815,16 @@ function deleteMotivoDevolucaoCad(nome) {
 // ---- Handlers Cadastros ----
 function handleCadMotoristaSubmit(e) { e.preventDefault(); const r=db.addMotorista(document.getElementById('cad-mot-erp').value,document.getElementById('cad-mot-nome').value,document.getElementById('cad-mot-cnh').value,'',document.getElementById('cad-mot-admissao')?.value||'',document.getElementById('cad-mot-desligamento')?.value||'',document.getElementById('cad-mot-uso')?.value||'ROTA'); if(r) alert('✅ Motorista cadastrado!'); renderApp(); }
 function handleCadAjudanteSubmit(e) { e.preventDefault(); db.addAjudante(document.getElementById('cad-aju-erp').value,document.getElementById('cad-aju-nome').value); alert('✅ Ajudante cadastrado!'); renderApp(); }
+// 7.18.0: marcar/desmarcar produto sem validade pelo cadastro (mesmo aviso da conferência).
+function cadAlternarSemValidade(id) {
+  const p = (db.data.produtos || []).find(x => String(x.id) === String(id));
+  if (!p) return;
+  const para = p.sem_validade !== true;
+  if (!confirmarMudancaSemValidade([{ item: { produto_id: p.id, produto_codigo: p.codigo_produto, produto_descricao: p.descricao }, para }])) return;
+  db.marcarProdutoSemValidade({ produto_id: p.id, produto_codigo: p.codigo_produto }, para);
+  renderApp();
+}
+
 function handleCadProdutoSubmit(e) { e.preventDefault(); db.addProduto(document.getElementById('cad-prod-cod').value,document.getElementById('cad-prod-desc').value,document.getElementById('cad-prod-cat').value,0); alert('✅ Produto cadastrado!'); renderApp(); }
 function handleCadVeiculoSubmit(e) { e.preventDefault(); db.addVeiculo(document.getElementById('cad-veic-placa').value,document.getElementById('cad-veic-tipo').value,document.getElementById('cad-veic-situacao').value,document.getElementById('cad-veic-setor').value,document.getElementById('cad-veic-uso').value); alert('✅ Veículo cadastrado!'); renderApp(); }
 function handleCadClienteSubmit(e) { e.preventDefault(); const res = db.addCliente({ codigo: document.getElementById('cad-cli-cod')?.value, nome: document.getElementById('cad-cli-nome')?.value, cidade: document.getElementById('cad-cli-cidade')?.value, cnpj_cpf: document.getElementById('cad-cli-cnpj')?.value }); if (res) { showToast('Cliente cadastrado com sucesso!'); renderApp(); } }
