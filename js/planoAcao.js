@@ -391,6 +391,53 @@ const PA_SELO_GER = {
   PENDENTE:  'bg-red-950 text-red-300 border-red-700'
 };
 const PA_BARRA_GER = { EXECUTADO: 'border-l-emerald-500', ANDAMENTO: 'border-l-amber-400', VENCENDO: 'border-l-orange-500', PENDENTE: 'border-l-red-500' };
+// Texto longo na tela: mostra 4 linhas e "ver mais" (clique não abre o cadastro).
+// Larguras fixas (table-layout:fixed) para uma coluna não espremer as outras.
+function paTextoLongo(id, campo, texto, cls) {
+  const t = String(texto || '').trim();
+  if (!t) return '';
+  const chave = id + ':' + campo;
+  const aberto = !!(window._pa.abertos || {})[chave];
+  const longo = t.length > 160 || t.split('\n').length > 4;
+  const corte = longo && !aberto ? 'display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;' : '';
+  return `<div class="${cls} whitespace-pre-wrap break-words" style="${corte}">${paEsc(t)}</div>${longo ? `<button onclick="event.stopPropagation();paAlternarTexto('${chave}')" class="text-[10px] font-bold text-sky-400 hover:text-sky-300 mt-0.5">${aberto ? '▴ ver menos' : '▾ ver mais'}</button>` : ''}`;
+}
+function paAlternarTexto(chave) {
+  const st = window._pa;
+  st.abertos = st.abertos || {};
+  st.abertos[chave] = !st.abertos[chave];
+  renderApp();
+}
+window.paAlternarTexto = paAlternarTexto;
+
+// 7.22.0: status direto na linha. O status continua automático pelo Real
+// (como a planilha); "Executar" grava o Real e "Reabrir" limpa.
+async function paMarcarExecutado(id, ev) {
+  if (ev) ev.stopPropagation();
+  const a0 = paAcao(id);
+  if (!a0) return;
+  const d = (prompt(`Executado em (dd/mm/aaaa):\n${a0.acao}`, paData(paHoje())) || '').trim();
+  if (!d) return;
+  const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) { alert('Data inválida. Use dd/mm/aaaa.'); return; }
+  const real = `${m[3]}-${m[2]}-${m[1]}`;
+  await paExecutar(async () => {
+    const salvo = await paSalvarAcao(Object.assign({}, a0, { data_realizada: real, status: 'REALIZADA' }));
+    await paEvento(salvo.id, 'STATUS', { de: a0.status, para: 'REALIZADA', texto: `Executado em ${paData(real)}` });
+  }, '✅ Marcado como Executado.');
+}
+window.paMarcarExecutado = paMarcarExecutado;
+async function paReabrir(id, ev) {
+  if (ev) ev.stopPropagation();
+  const a0 = paAcao(id);
+  if (!a0 || !confirm(`Reabrir "${a0.acao}"? A data Real (${paData(a0.data_realizada)}) será apagada e o status volta a ser calculado pelo prazo.`)) return;
+  await paExecutar(async () => {
+    const salvo = await paSalvarAcao(Object.assign({}, a0, { data_realizada: null, status: 'EM_ANDAMENTO' }));
+    await paEvento(salvo.id, 'STATUS', { de: a0.status, para: 'EM_ANDAMENTO', texto: `Reaberto (Real ${paData(a0.data_realizada)} apagado)` });
+  }, '↺ Plano reaberto.');
+}
+window.paReabrir = paReabrir;
+
 function paTabelaTela(filial, acoes) {
   const r = paResumoGer(acoes);
   const mini = (k) => r.c[k] ? `<span class="border rounded px-2 py-0.5 text-[10px] font-bold ${PA_SELO_GER[k]}">${r.c[k]} ${PA_GER[k].label}</span>` : '';
@@ -400,10 +447,10 @@ function paTabelaTela(filial, acoes) {
     const htmlItens = itens.length ? `<ol class="mt-1 space-y-0.5">${itens.map((it, i) => `
         <li class="flex gap-1.5 text-[11px] ${it.feito ? 'text-slate-500' : 'text-slate-300'}">
           <span class="${it.feito ? 'text-emerald-400' : 'text-slate-500'} font-bold w-4 shrink-0 text-right">${it.feito ? '✔' : (i + 1) + '.'}</span>
-          <span class="${it.feito ? 'line-through decoration-slate-600' : ''}">${paEsc(it.o_que)}</span>
+          <span class="break-words min-w-0 ${it.feito ? 'line-through decoration-slate-600' : ''}">${paEsc(it.o_que)}</span>
         </li>`).join('')}</ol>` : '';
     const como = [];
-    if (String(a.descricao || '').trim()) como.push(`<div class="text-slate-300 whitespace-pre-wrap">${paEsc(a.descricao)}</div>`);
+    if (String(a.descricao || '').trim()) como.push(paTextoLongo(a.id, 'como', a.descricao, 'text-slate-300'));
     itens.forEach((it, i) => {
       const c = String(it.como || '').trim();
       if (c || it.feito) como.push(`<div class="flex gap-1.5 text-[11px]"><span class="text-slate-500 font-bold w-4 shrink-0 text-right">${i + 1}.</span><span class="text-slate-300">${paEsc(c || it.o_que)}${it.feito ? ' <span class="text-emerald-400 font-bold">OK</span>' : ''}</span></div>`);
@@ -411,14 +458,19 @@ function paTabelaTela(filial, acoes) {
     const realCls = a.data_realizada ? (a.prazo && String(a.data_realizada).slice(0, 10) > String(a.prazo).slice(0, 10) ? 'text-amber-300' : 'text-emerald-300') : 'text-slate-600';
     return `<tr onclick="paAbrirFormAcao(${Number(a.id)})" title="Clique para editar" class="border-b border-slate-800 hover:bg-slate-800/60 cursor-pointer align-top border-l-4 ${PA_BARRA_GER[g]}">
       <td class="py-2.5 px-2 text-center font-mono font-bold text-amber-300">${paSeq(a)}</td>
-      <td class="py-2.5 px-2"><div class="font-bold text-white">${paEsc(a.acao)}</div>${htmlItens}</td>
-      <td class="py-2.5 px-2 text-slate-400 text-[11px] whitespace-pre-wrap">${paEsc(a.por_que || '')}</td>
+      <td class="py-2.5 px-2"><div class="font-bold text-white break-words">${paEsc(a.acao)}</div>${htmlItens}</td>
+      <td class="py-2.5 px-2">${paTextoLongo(a.id, 'pq', a.por_que, 'text-slate-400 text-[11px]')}</td>
       <td class="py-2.5 px-2 space-y-0.5">${como.join('') || '<span class="text-slate-600">—</span>'}</td>
       <td class="py-2.5 px-2">${paQuem(a).map((n, i) => `<div class="${i ? 'text-slate-400 text-[11px]' : 'text-slate-200 font-bold'}">${paEsc(n)}</div>`).join('')}</td>
       <td class="py-2.5 px-2 text-center whitespace-nowrap text-slate-200">${paData(a.prazo)}${a.qtd_adiamentos ? `<div class="text-[10px] text-amber-400">adiado ${a.qtd_adiamentos}x</div>` : ''}</td>
       <td class="py-2.5 px-2 text-center whitespace-nowrap ${realCls}">${a.data_realizada ? paData(a.data_realizada) : '—'}</td>
-      <td class="py-2.5 px-2 text-center"><span class="inline-block border px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${PA_SELO_GER[g]}">${PA_GER[g].label}</span></td>
-      <td class="py-2.5 px-2 text-[11px] text-emerald-300 whitespace-pre-wrap">${paEsc(a.observacao || '')}</td>
+      <td class="py-2.5 px-2 text-center">
+        <span class="inline-block border px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${PA_SELO_GER[g]}">${PA_GER[g].label}</span>
+        <div class="mt-1.5">${g === 'EXECUTADO'
+          ? `<button onclick="paReabrir(${Number(a.id)}, event)" title="Apagar a data Real e voltar ao status pelo prazo" class="text-[10px] text-slate-400 hover:text-amber-300 border border-slate-700 hover:border-amber-600 rounded px-1.5 py-0.5">↺ Reabrir</button>`
+          : `<button onclick="paMarcarExecutado(${Number(a.id)}, event)" title="Gravar a data Real (vira Executado)" class="text-[10px] font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-700 rounded px-1.5 py-0.5">✔ Executar</button>`}</div>
+      </td>
+      <td class="py-2.5 px-2">${paTextoLongo(a.id, 'obs', a.observacao, 'text-[11px] text-slate-300')}</td>
     </tr>`;
   }).join('');
   return `
@@ -432,17 +484,18 @@ function paTabelaTela(filial, acoes) {
       <div class="flex flex-wrap gap-1.5">${PA_ORDEM_GER.map(mini).join('')}</div>
     </div>
     <div class="overflow-x-auto">
-      <table class="w-full text-xs text-slate-300 no-auto-sort" style="min-width:1000px">
+      <table class="w-full text-xs text-slate-300 no-auto-sort" style="min-width:1100px;table-layout:fixed">
+        <colgroup><col style="width:44px"><col style="width:17%"><col style="width:13%"><col style="width:17%"><col style="width:10%"><col style="width:84px"><col style="width:84px"><col style="width:96px"><col></colgroup>
         <thead class="bg-slate-950/60 text-slate-400 text-[10px] uppercase tracking-wide">
           <tr>
-            <th class="py-2 px-2 w-10">SEQ</th>
-            <th class="py-2 px-2 text-left w-[22%]">O que fazer</th>
-            <th class="py-2 px-2 text-left w-[16%]">Por que</th>
-            <th class="py-2 px-2 text-left w-[22%]">Como fazer</th>
-            <th class="py-2 px-2 text-left w-[11%]">Quem</th>
-            <th class="py-2 px-2 w-[7%]">Prev</th>
-            <th class="py-2 px-2 w-[7%]">Real</th>
-            <th class="py-2 px-2 w-[8%]">Status</th>
+            <th class="py-2 px-2">SEQ</th>
+            <th class="py-2 px-2 text-left">O que fazer</th>
+            <th class="py-2 px-2 text-left">Por que</th>
+            <th class="py-2 px-2 text-left">Como fazer</th>
+            <th class="py-2 px-2 text-left">Quem</th>
+            <th class="py-2 px-2">Prev</th>
+            <th class="py-2 px-2">Real</th>
+            <th class="py-2 px-2">Status</th>
             <th class="py-2 px-2 text-left">Observação</th>
           </tr>
         </thead>
@@ -569,6 +622,13 @@ function paAbrirFormAcao(id) {
         <div id="pa-f-env-lista" class="flex flex-wrap gap-1.5 mt-1">${paChipsEnvolvidos()}</div>
       </div>
     </div>
+    ${a ? `<div class="flex flex-wrap items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg p-2">
+      <span class="text-slate-400 font-bold">Status:</span>
+      <span class="inline-block border px-2 py-0.5 rounded text-[10px] font-bold ${PA_SELO_GER[paStatusGer(a)]}">${PA_GER[paStatusGer(a)].label}</span>
+      <span class="text-slate-500 text-[11px]">automático, como na planilha — para <b>Executado</b> preencha o Prazo Real (ou use o botão); para reabrir, apague o Real.</span>
+      <button type="button" onclick="document.getElementById('pa-f-real').value='${paHoje()}'" class="ml-auto text-[11px] font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-700 rounded px-2 py-1">✔ Executado hoje</button>
+      <button type="button" onclick="document.getElementById('pa-f-real').value=''" class="text-[11px] text-slate-300 border border-slate-600 hover:border-amber-600 rounded px-2 py-1">↺ Limpar Real</button>
+    </div>` : ''}
     <div class="grid grid-cols-2 gap-2">
       <label>${lbl('Prazo Prev *')}<input id="pa-f-prazo" type="date" class="${PA_INPUT}" value="${a && a.prazo ? String(a.prazo).slice(0, 10) : ''}"></label>
       <label>${lbl('Prazo Real <span class="font-normal text-slate-500">(preencher = Executado)</span>')}<input id="pa-f-real" type="date" class="${PA_INPUT}" value="${a && a.data_realizada ? String(a.data_realizada).slice(0, 10) : ''}"></label>
