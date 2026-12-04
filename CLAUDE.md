@@ -631,3 +631,8 @@ partir do branch `main` do GitHub.
   Pendente = prazo vencido; Andamento = resto. Canceladas fora. Vencendo soma em Andamento no resumo.
 - Tela, impressão e Excel usam o mesmo bloco (`paBlocoGerencia` / `paAbaGerencia`). Não mudar o
   layout sem o Tiago: a gerência não aceita formato diferente.
+- 7.20.0 (migration 99 APLICADA em 04/12/2026): UM PLANO POR LINHA (ex.: um por veículo) com
+  `pa_acoes.itens` JSONB [{o_que, como, feito}] — O QUE FAZER = título + "1 - item"; COMO FAZER =
+  "1 - como - OK". SEM ficha/detalhamento (etapas, linha do tempo e fotos saíram da tela; tabelas
+  ficam). Clique na linha = cadastro. Real preenchido = Executado. Na TELA o resumo e o lema viraram
+  cards do sistema; impressão e Excel continuam com o resumo da planilha.
