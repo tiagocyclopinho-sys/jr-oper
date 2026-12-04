@@ -381,6 +381,78 @@ function paBlocoGerencia(filial, acoes, opc) {
 }
 
 // -----------------------------------------------------------------------------
+// TELA (7.21.0): mesmas colunas da planilha, mas no visual do sistema. A cara
+// de planilha fica só na impressão e no Excel (paBlocoGerencia/paAbaGerencia).
+// -----------------------------------------------------------------------------
+const PA_SELO_GER = {
+  EXECUTADO: 'bg-emerald-950 text-emerald-300 border-emerald-700',
+  ANDAMENTO: 'bg-amber-950 text-amber-200 border-amber-700',
+  VENCENDO:  'bg-orange-950 text-orange-300 border-orange-700',
+  PENDENTE:  'bg-red-950 text-red-300 border-red-700'
+};
+const PA_BARRA_GER = { EXECUTADO: 'border-l-emerald-500', ANDAMENTO: 'border-l-amber-400', VENCENDO: 'border-l-orange-500', PENDENTE: 'border-l-red-500' };
+function paTabelaTela(filial, acoes) {
+  const r = paResumoGer(acoes);
+  const mini = (k) => r.c[k] ? `<span class="border rounded px-2 py-0.5 text-[10px] font-bold ${PA_SELO_GER[k]}">${r.c[k]} ${PA_GER[k].label}</span>` : '';
+  const linhas = acoes.map(a => {
+    const g = paStatusGer(a);
+    const itens = paItens(a);
+    const htmlItens = itens.length ? `<ol class="mt-1 space-y-0.5">${itens.map((it, i) => `
+        <li class="flex gap-1.5 text-[11px] ${it.feito ? 'text-slate-500' : 'text-slate-300'}">
+          <span class="${it.feito ? 'text-emerald-400' : 'text-slate-500'} font-bold w-4 shrink-0 text-right">${it.feito ? '✔' : (i + 1) + '.'}</span>
+          <span class="${it.feito ? 'line-through decoration-slate-600' : ''}">${paEsc(it.o_que)}</span>
+        </li>`).join('')}</ol>` : '';
+    const como = [];
+    if (String(a.descricao || '').trim()) como.push(`<div class="text-slate-300 whitespace-pre-wrap">${paEsc(a.descricao)}</div>`);
+    itens.forEach((it, i) => {
+      const c = String(it.como || '').trim();
+      if (c || it.feito) como.push(`<div class="flex gap-1.5 text-[11px]"><span class="text-slate-500 font-bold w-4 shrink-0 text-right">${i + 1}.</span><span class="text-slate-300">${paEsc(c || it.o_que)}${it.feito ? ' <span class="text-emerald-400 font-bold">OK</span>' : ''}</span></div>`);
+    });
+    const realCls = a.data_realizada ? (a.prazo && String(a.data_realizada).slice(0, 10) > String(a.prazo).slice(0, 10) ? 'text-amber-300' : 'text-emerald-300') : 'text-slate-600';
+    return `<tr onclick="paAbrirFormAcao(${Number(a.id)})" title="Clique para editar" class="border-b border-slate-800 hover:bg-slate-800/60 cursor-pointer align-top border-l-4 ${PA_BARRA_GER[g]}">
+      <td class="py-2.5 px-2 text-center font-mono font-bold text-amber-300">${paSeq(a)}</td>
+      <td class="py-2.5 px-2"><div class="font-bold text-white">${paEsc(a.acao)}</div>${htmlItens}</td>
+      <td class="py-2.5 px-2 text-slate-400 text-[11px] whitespace-pre-wrap">${paEsc(a.por_que || '')}</td>
+      <td class="py-2.5 px-2 space-y-0.5">${como.join('') || '<span class="text-slate-600">—</span>'}</td>
+      <td class="py-2.5 px-2">${paQuem(a).map((n, i) => `<div class="${i ? 'text-slate-400 text-[11px]' : 'text-slate-200 font-bold'}">${paEsc(n)}</div>`).join('')}</td>
+      <td class="py-2.5 px-2 text-center whitespace-nowrap text-slate-200">${paData(a.prazo)}${a.qtd_adiamentos ? `<div class="text-[10px] text-amber-400">adiado ${a.qtd_adiamentos}x</div>` : ''}</td>
+      <td class="py-2.5 px-2 text-center whitespace-nowrap ${realCls}">${a.data_realizada ? paData(a.data_realizada) : '—'}</td>
+      <td class="py-2.5 px-2 text-center"><span class="inline-block border px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${PA_SELO_GER[g]}">${PA_GER[g].label}</span></td>
+      <td class="py-2.5 px-2 text-[11px] text-emerald-300 whitespace-pre-wrap">${paEsc(a.observacao || '')}</td>
+    </tr>`;
+  }).join('');
+  return `
+  <div class="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-slate-950 border-b border-slate-800">
+      <div class="flex items-center gap-2">
+        <span class="text-sky-300 text-base">📍</span>
+        <h2 class="font-black text-white text-sm tracking-wide">PLANO DE AÇÃO · ${paEsc(PA_FILIAIS[filial])}</h2>
+        <span class="text-slate-500 text-xs">${acoes.length} plano(s)</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">${PA_ORDEM_GER.map(mini).join('')}</div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-slate-300 no-auto-sort" style="min-width:1000px">
+        <thead class="bg-slate-950/60 text-slate-400 text-[10px] uppercase tracking-wide">
+          <tr>
+            <th class="py-2 px-2 w-10">SEQ</th>
+            <th class="py-2 px-2 text-left w-[22%]">O que fazer</th>
+            <th class="py-2 px-2 text-left w-[16%]">Por que</th>
+            <th class="py-2 px-2 text-left w-[22%]">Como fazer</th>
+            <th class="py-2 px-2 text-left w-[11%]">Quem</th>
+            <th class="py-2 px-2 w-[7%]">Prev</th>
+            <th class="py-2 px-2 w-[7%]">Real</th>
+            <th class="py-2 px-2 w-[8%]">Status</th>
+            <th class="py-2 px-2 text-left">Observação</th>
+          </tr>
+        </thead>
+        <tbody>${linhas || '<tr><td colspan="9" class="p-6 text-center text-slate-500">Nenhum plano desta filial com os filtros atuais.</td></tr>'}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// -----------------------------------------------------------------------------
 // TELA
 // -----------------------------------------------------------------------------
 function renderPlanoAcaoView() {
@@ -404,7 +476,7 @@ function renderPlanoAcaoView() {
   const cards = card(!f.status, `paSetFiltro('status','')`, 'Total', r.total, r.total ? 100 : 0, 'bg-slate-900 text-slate-100 border-slate-700')
     + PA_ORDEM_GER.map(k => card(f.status === k, `paAlternarFiltro('status','${k}')`, PA_GER[k].label, r.c[k], r.pct(r.c[k]), PA_GER[k].card)).join('');
 
-  const blocos = paFiliaisDoRelatorio(lista).map(fil => `<div class="rounded-lg overflow-x-auto bg-white p-2"><div style="min-width:980px">${paBlocoGerencia(fil, lista.filter(a => paFilial(a) === fil), { tela: true })}</div></div>`).join('');
+  const blocos = paFiliaisDoRelatorio(lista).map(fil => paTabelaTela(fil, lista.filter(a => paFilial(a) === fil))).join('');
 
   return `
   <div class="space-y-4">
