@@ -28,8 +28,8 @@
 window._pa = window._pa || {
   acoes: null, etapas: [], eventos: [], areas: [],
   carregando: false, carregadoEm: 0, erro: '',
-  filtros: { campoData: 'prazo', de: '', ate: '', status: '', resp: '', area: '', busca: '' },
-  verEtapas: true, verTempo: true,
+  filtros: { campoData: 'prazo', de: '', ate: '', status: '', resp: '', area: '', busca: '', filial: '' },
+  verEtapas: true, verTempo: true, verIndicadores: false, formEnv: [],
   fichaId: null,
   ocupado: false
 };
@@ -51,6 +51,69 @@ const PA_STATUS_GRAVAVEIS = ['NAO_INICIADA', 'EM_ANDAMENTO', 'AGUARDANDO', 'EM_V
 const PA_ORDEM_CARDS = ['ATRASADA', 'NAO_INICIADA', 'EM_ANDAMENTO', 'AGUARDANDO', 'EM_VALIDACAO', 'REALIZADA', 'CANCELADA'];
 const PA_BTN = 'px-3 py-1.5 rounded font-bold text-xs shadow transition';
 const PA_INPUT = 'bg-slate-800 border border-slate-700 text-white rounded p-1.5 text-xs w-full';
+
+// 7.19.0 (migration 98): PADRÃO DA GERÊNCIA — "Plano Ação - Filial Palmas.xlsx".
+// A gerência lê o plano por filial, com SEQ | O QUE FAZER | POR QUE | COMO
+// FAZER | QUEM | Prazos Prev/Real | Status | Observação, e o status da
+// planilha é AUTOMÁTICO (fórmula da coluna I):
+//   Real preenchido → Executado; Prev = hoje → Vencendo; hoje > Prev →
+//   Pendente; senão Andamento.
+// Os status de trabalho do app (Aguardando, Em validação…) continuam valendo
+// por dentro; no relatório só aparece o vocabulário da planilha. Canceladas
+// saem do relatório e da contagem.
+const PA_FILIAIS = { ARAGUAINA: 'ARAGUAÍNA', PALMAS: 'PALMAS' };
+const PA_GER = {
+  EXECUTADO: { label: 'Executado', bg: '#00FF00', xls: 'FF00FF00', cor: '#000' },
+  ANDAMENTO: { label: 'Andamento', bg: '#FFFF00', xls: 'FFFFFF00', cor: '#000' },
+  VENCENDO:  { label: 'Vencendo',  bg: '#FFC000', xls: 'FFFFC000', cor: '#000' },
+  PENDENTE:  { label: 'Pendente',  bg: '#FF0000', xls: 'FFFF0000', cor: '#000' },
+  CANCELADO: { label: 'Cancelado', bg: '#D9D9D9', xls: 'FFD9D9D9', cor: '#555' }
+};
+const PA_ORDEM_FILIAIS = ['PALMAS', 'ARAGUAINA'];
+const PA_LEMA = ['Simplicidade nas Ações', 'Disciplina no Check', 'Foco no Resultado'];
+function paStatusGer(a) {
+  if (!a) return 'ANDAMENTO';
+  if (a.status === 'CANCELADA') return 'CANCELADO';
+  if (a.status === 'REALIZADA') return 'EXECUTADO';
+  const p = a.prazo ? String(a.prazo).slice(0, 10) : '';
+  if (p && p === paHoje()) return 'VENCENDO';
+  if (p && p < paHoje()) return 'PENDENTE';
+  return 'ANDAMENTO';
+}
+function paFilial(a) { return (a && PA_FILIAIS[a.filial]) ? a.filial : 'ARAGUAINA'; }
+// SEQ da planilha: ordem de criação dentro da filial (todas as ações não
+// excluídas, inclusive canceladas, para o número não mudar com filtro).
+function paSeq(a) {
+  if (!a || !a.numero) return '';
+  const fil = paFilial(a);
+  const n = (window._pa.acoes || []).filter(x => !x.is_deleted && paFilial(x) === fil && x.numero && Number(x.numero) <= Number(a.numero)).length;
+  return String(n).padStart(2, '0');
+}
+function paEnvolvidos(a) {
+  const l = Array.isArray(a && a.envolvidos) ? a.envolvidos : [];
+  return l.map(n => String(n || '').trim()).filter(Boolean);
+}
+// Coluna QUEM: responsável + envolvidos, sem repetir.
+function paQuem(a) {
+  const out = [];
+  [a && a.responsavel_nome].concat(paEnvolvidos(a)).forEach(n => {
+    if (n && !out.some(x => paNorm(x) === paNorm(n))) out.push(String(n).trim());
+  });
+  return out;
+}
+// Resumo do topo da planilha. Vencendo conta junto com Andamento (prazo ainda
+// não venceu); canceladas ficam fora.
+function paResumoGer(lista) {
+  const c = { EXECUTADO: 0, ANDAMENTO: 0, PENDENTE: 0 };
+  lista.forEach(a => {
+    const g = paStatusGer(a);
+    if (g === 'CANCELADO') return;
+    c[g === 'VENCENDO' ? 'ANDAMENTO' : g]++;
+  });
+  const total = c.EXECUTADO + c.ANDAMENTO + c.PENDENTE;
+  const pct = n => total ? Math.round(n * 100 / total) : 0;
+  return { c, total, pct };
+}
 
 // -----------------------------------------------------------------------------
 // UTILITÁRIOS
@@ -119,6 +182,11 @@ function paSelo(st, extra) {
   const m = PA_STATUS[st] || PA_STATUS.NAO_INICIADA;
   return `<span class="inline-block border px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${m.cls}">${m.label}${extra ? ' · ' + paEsc(extra) : ''}</span>`;
 }
+// Selo no vocabulário da planilha da gerência (Executado/Andamento/…)
+function paSeloGer(a) {
+  const g = PA_GER[paStatusGer(a)];
+  return `<span class="inline-block border border-black/30 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap" style="background:${g.bg};color:${g.cor}">${g.label}</span>`;
+}
 function paSeloAcao(a) {
   const ef = paStatusEfetivo(a);
   return paSelo(ef, paPrazoVencidoAguardando(a) ? 'prazo vencido' : '');
@@ -162,7 +230,7 @@ function paPessoasConhecidas() {
   const add = n => { const k = paNorm(n); if (k && !set.has(k)) set.set(k, String(n).toUpperCase().trim()); };
   paUsuariosAtivos().forEach(u => add(String(u.nome).split('(')[0]));
   (window._pa.areas || []).forEach(a => add(a.responsavel_sugerido));
-  (window._pa.acoes || []).forEach(a => add(a.responsavel_nome));
+  (window._pa.acoes || []).forEach(a => { add(a.responsavel_nome); paEnvolvidos(a).forEach(add); });
   (window._pa.etapas || []).forEach(e => add(e.responsavel_nome));
   return Array.from(set.values()).sort();
 }
@@ -304,9 +372,11 @@ function paFiltrar() {
   const busca = paNorm(f.busca);
   return (st.acoes || []).filter(a => {
     if (a.is_deleted) return false;
+    if (f.filial && paFilial(a) !== f.filial) return false;
     if (f.status) {
       const ef = paStatusEfetivo(a);
-      if (f.status === 'ATRASADA' ? ef !== 'ATRASADA' : a.status !== f.status) return false;
+      if (f.status.indexOf('G:') === 0) { if (paStatusGer(a) !== f.status.slice(2)) return false; }
+      else if (f.status === 'ATRASADA' ? ef !== 'ATRASADA' : a.status !== f.status) return false;
     }
     if (f.area && a.area !== f.area) return false;
     if (f.resp && paNorm(a.responsavel_nome) !== f.resp) return false;
@@ -317,15 +387,14 @@ function paFiltrar() {
       if (f.ate && d > f.ate) return false;
     }
     if (busca) {
-      const txt = paNorm([paCodigo(a), a.acao, a.descricao, a.local, a.origem, a.area, a.responsavel_nome].join(' '));
+      const txt = paNorm([paCodigo(a), a.acao, a.por_que, a.descricao, a.observacao, a.local, a.origem, a.area, a.responsavel_nome].concat(paEnvolvidos(a)).join(' '));
       if (!txt.includes(busca)) return false;
     }
     return true;
   }).sort((x, y) => {
-    const fx = ['REALIZADA', 'CANCELADA'].includes(x.status) ? 1 : 0;
-    const fy = ['REALIZADA', 'CANCELADA'].includes(y.status) ? 1 : 0;
-    if (fx !== fy) return fx - fy;
-    return String(x.prazo || '9999').localeCompare(String(y.prazo || '9999')) || (x.numero || 0) - (y.numero || 0);
+    // 7.19.0: na ordem da planilha da gerência — filial e SEQ.
+    const ox = PA_ORDEM_FILIAIS.indexOf(paFilial(x)), oy = PA_ORDEM_FILIAIS.indexOf(paFilial(y));
+    return ox - oy || (Number(x.numero) || 0) - (Number(y.numero) || 0);
   });
 }
 function paResumo(lista) {
@@ -350,7 +419,8 @@ function paTextoFiltros() {
   const partes = [];
   const rot = { inicio: 'Início', prazo: 'Prazo', data_realizada: 'Realizada' };
   if (f.de || f.ate) partes.push(`${rot[f.campoData]}: ${f.de ? paData(f.de) : '…'} a ${f.ate ? paData(f.ate) : '…'}`);
-  if (f.status) partes.push(`Status: ${PA_STATUS[f.status].label}`);
+  if (f.filial) partes.push(`Filial: ${PA_FILIAIS[f.filial]}`);
+  if (f.status) partes.push(`Status: ${f.status.indexOf('G:') === 0 ? PA_GER[f.status.slice(2)].label : PA_STATUS[f.status].label}`);
   if (f.area) partes.push(`Área: ${f.area}`);
   if (f.resp) partes.push(`Responsável: ${f.resp}`);
   if (f.busca) partes.push(`Busca: "${f.busca}"`);
@@ -368,10 +438,99 @@ function paAlternarFiltro(campo, valor) {
 }
 window.paAlternarFiltro = paAlternarFiltro;
 function paLimparFiltros() {
-  window._pa.filtros = { campoData: 'prazo', de: '', ate: '', status: '', resp: '', area: '', busca: '' };
+  window._pa.filtros = { campoData: 'prazo', de: '', ate: '', status: '', resp: '', area: '', busca: '', filial: '' };
   renderApp();
 }
 window.paLimparFiltros = paLimparFiltros;
+
+// -----------------------------------------------------------------------------
+// BLOCO "PLANILHA DA GERÊNCIA" (7.19.0) — mesmo HTML na tela e na impressão
+// -----------------------------------------------------------------------------
+// Colunas e larguras da planilha "Plano Ação - Filial Palmas.xlsx":
+// SEQ 5 | O QUE FAZER 32 | POR QUE 29,5 | COMO FAZER 42 | QUEM 16 | Prev 8 |
+// Real 8 | Status 14,5 | Observação 29,5. O cabeçalho de resumo ocupa as
+// colunas Prev/Real/Status (como G:I na planilha) e o lema a de Observação.
+const PA_COLS_GER = [5, 32, 29.5, 42, 16, 8.2, 8.2, 14.5, 29.5];
+function paDataCurta(iso) {
+  const d = paData(iso);
+  return d ? d.slice(0, 6) + d.slice(8) : '';
+}
+function paBlocoGerencia(filial, acoes, opc) {
+  opc = opc || {};
+  const tela = !!opc.tela;
+  const r = paResumoGer(acoes);
+  const B = 'border:1px solid #000;';
+  const cab = 'background:#D6DCE4;font-family:\'Times New Roman\',serif;font-weight:bold;text-align:center;vertical-align:middle;' + B;
+  const txt = 'font-family:Calibri,Arial,sans-serif;font-size:1.1em;text-align:left;vertical-align:middle;white-space:pre-wrap;padding:4px 6px;' + B;
+  const ctr = 'font-family:\'Times New Roman\',serif;text-align:center;vertical-align:middle;white-space:pre-wrap;padding:3px;' + B;
+  const linhaRes = (k, rotulo, bg) => {
+    const q = k ? r.c[k] : r.total;
+    const p = k ? r.pct(q) : (r.total ? 100 : 0);
+    return `<td style="${ctr}font-weight:bold">${p}%</td><td style="${ctr}">${q}</td><td style="${ctr}${bg ? 'background:' + bg + ';' : ''}">${rotulo}</td>`;
+  };
+  const lema = PA_LEMA.map(paEsc).join('<br>');
+  const linhas = acoes.map(a => {
+    const g = PA_GER[paStatusGer(a)];
+    const quem = paQuem(a).map(paEsc).join('<br>');
+    const clique = tela ? ` onclick="paAbrirFicha(${Number(a.id)})" style="cursor:pointer" onmouseover="this.style.background='#F2F6FC'" onmouseout="this.style.background=''"` : '';
+    return `<tr class="evitar"${clique}>
+      <td style="${ctr}font-size:1.1em">${paSeq(a)}</td>
+      <td style="${txt}">${paEsc(a.acao)}</td>
+      <td style="${txt}font-family:'Times New Roman',serif;font-size:1em">${paEsc(a.por_que || '')}</td>
+      <td style="${txt}">${paEsc(a.descricao || '')}</td>
+      <td style="${ctr}">${quem}</td>
+      <td style="${ctr}font-size:.92em">${paDataCurta(a.prazo)}</td>
+      <td style="${ctr}font-size:.92em">${paDataCurta(a.data_realizada)}</td>
+      <td style="${ctr}font-size:.8em;background:${g.bg};color:${g.cor}">${g.label}</td>
+      <td style="${ctr}font-size:1.05em;font-weight:bold;color:#00B050">${paEsc(a.observacao || '')}</td>
+    </tr>`;
+  }).join('');
+  const vazio = `<tr><td colspan="9" style="${ctr}color:#777;padding:14px">Nenhuma ação desta filial com os filtros atuais.</td></tr>`;
+  return `<table class="pa-planilha no-auto-sort" style="border-collapse:collapse;width:100%;table-layout:fixed;background:#fff;color:#000;font-size:${tela ? '12px' : '10px'}">
+    <colgroup>${PA_COLS_GER.map(w => `<col style="width:${(w * 100 / PA_COLS_GER.reduce((x, y) => x + y, 0)).toFixed(2)}%">`).join('')}</colgroup>
+    <thead>
+    <tr>
+      <td colspan="5" rowspan="4" style="${B}vertical-align:middle;padding:4px 8px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <img src="${paEsc(opc.logo || PA_LOGO)}" style="height:${tela ? 58 : 54}px;flex-shrink:0" alt="JR">
+          <div style="flex:1;text-align:center;font-family:'Arial Black','Aptos Black',Arial,sans-serif;font-weight:900;font-size:${tela ? '24px' : '22px'};color:#002060">PLANO DE AÇÃO - ${paEsc(PA_FILIAIS[filial])}</div>
+        </div>
+      </td>
+      ${linhaRes('EXECUTADO', 'Executado', '#3AFA06')}
+      <td rowspan="4" style="${B}text-align:center;vertical-align:middle;font-family:'Arial Black','Aptos Black',Arial,sans-serif;font-weight:900;color:#C00000;font-size:1.05em;line-height:1.5">${lema}</td>
+    </tr>
+    <tr>${linhaRes('ANDAMENTO', 'Andamento', '#FFFFC1')}</tr>
+    <tr>${linhaRes('PENDENTE', 'Pendente', '#FF0000')}</tr>
+    <tr>${linhaRes('', 'TOTAL', '')}</tr>
+      <tr>
+        <th rowspan="2" style="${cab}font-size:1.05em">SEQ</th>
+        <th rowspan="2" style="${cab}font-size:1.2em">O QUE FAZER</th>
+        <th rowspan="2" style="${cab}font-size:1.2em">POR QUE</th>
+        <th rowspan="2" style="${cab}font-size:1.2em">COMO FAZER</th>
+        <th rowspan="2" style="${cab}font-size:1.2em">QUEM<br><span style="font-size:.85em">Envolvidos</span></th>
+        <th colspan="2" style="${cab}font-size:1.2em">Prazos</th>
+        <th rowspan="2" style="${cab}font-size:1.05em">Status</th>
+        <th rowspan="2" style="${cab}font-size:1.2em">Observação</th>
+      </tr>
+      <tr><th style="${cab}font-size:1.1em">Prev</th><th style="${cab}font-size:1.1em">Real</th></tr>
+    </thead>
+    <tbody>${linhas || vazio}</tbody>
+  </table>`;
+}
+// Filiais que entram no relatório: a do filtro, ou as que têm ação na lista.
+function paFiliaisDoRelatorio(lista) {
+  const f = window._pa.filtros.filial;
+  if (f) return [f];
+  const l = PA_ORDEM_FILIAIS.filter(k => lista.some(a => paFilial(a) === k));
+  return l.length ? l : PA_ORDEM_FILIAIS.slice();
+}
+// No relatório da gerência a cancelada não aparece, a não ser que o filtro
+// peça justamente as canceladas.
+function paListaRelatorio() {
+  const f = window._pa.filtros.status;
+  const pedeCancelada = f === 'CANCELADA' || f === 'G:CANCELADO';
+  return paFiltrar().filter(a => pedeCancelada || a.status !== 'CANCELADA');
+}
 
 // -----------------------------------------------------------------------------
 // PAINEL
@@ -405,11 +564,13 @@ function renderPlanoAcaoView() {
   const cardsResp = Object.keys(r.porResp).sort((a, b) => r.porResp[b].qtd - r.porResp[a].qtd || a.localeCompare(b))
     .map(n => { const x = r.porResp[n]; return card(f.resp === x.chave, `paAlternarFiltro('resp', ${paEsc(JSON.stringify(x.chave))})`, paEsc(n), x.qtd, r.pct(x.qtd), 'bg-slate-900 text-slate-200 border-slate-700', x.atrasadas ? `<span class="text-red-300 font-bold">⚠ ${x.atrasadas} atrasada(s)</span>` : '<span class="text-slate-500">sem atraso</span>'); }).join('');
 
+  const listaRel = paListaRelatorio();
+  const blocos = paFiliaisDoRelatorio(listaRel).map(fil => `<div class="rounded-lg overflow-x-auto bg-white p-2"><div style="min-width:980px">${paBlocoGerencia(fil, listaRel.filter(a => paFilial(a) === fil), { tela: true })}</div></div>`).join('');
   const linhas = lista.map(a => {
     const t = paTempo(a);
     const p = paProgresso(a.id);
     return `<tr class="border-b border-slate-800 hover:bg-slate-800/60 cursor-pointer align-top" onclick="paAbrirFicha(${Number(a.id)})">
-      <td class="py-2 px-2 font-mono text-amber-300 whitespace-nowrap">${paCodigo(a)}</td>
+      <td class="py-2 px-2 font-mono text-amber-300 whitespace-nowrap">${paCodigo(a)}<div class="text-[10px] text-sky-300 font-sans">${PA_FILIAIS[paFilial(a)]} · ${paSeq(a)}</div></td>
       <td class="py-2 px-2 min-w-[220px]"><div class="font-bold text-white">${paEsc(a.acao)}</div>${a.descricao ? `<div class="text-slate-400 text-[11px] mt-0.5">${paEsc(a.descricao)}</div>` : ''}${a.origem ? `<div class="text-slate-500 text-[10px] mt-0.5">Origem: ${paEsc(a.origem)}${a.origem_data ? ' · ' + paData(a.origem_data) : ''}</div>` : ''}</td>
       <td class="py-2 px-2 whitespace-nowrap">${paEsc(a.area || '')}</td>
       <td class="py-2 px-2 whitespace-nowrap">${paEsc(a.responsavel_nome || '')}${a.responsavel_nome && !a.responsavel_usuario_id && !paResolverUsuario(a.responsavel_nome) ? ' <span title="Sem login no app" class="text-amber-400">●</span>' : ''}</td>
@@ -428,7 +589,7 @@ function renderPlanoAcaoView() {
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
       <div>
         <h1 class="text-xl font-black text-white flex items-center gap-2"><span>🎯</span> Plano de Ação</h1>
-        <p class="text-xs text-slate-400 mt-0.5">O quê, como, onde, quem e até quando. Atraso calculado pelo prazo; histórico de cada ação na ficha.</p>
+        <p class="text-xs text-slate-400 mt-0.5">No padrão da planilha da gerência, uma por filial. Clique numa linha para abrir a ficha (etapas, fotos e histórico).</p>
       </div>
       <div class="flex gap-2 flex-wrap">
         <button onclick="paAbrirFormAcao()" class="bg-emerald-600 hover:bg-emerald-500 text-white ${PA_BTN}">➕ Nova ação</button>
@@ -441,6 +602,9 @@ function renderPlanoAcaoView() {
     </div>
     ${st.erro ? `<div class="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded p-2">❌ ${paEsc(st.erro)}</div>` : ''}
 
+    <div class="flex gap-1.5 flex-wrap">
+      ${[['', 'Todas as filiais']].concat(PA_ORDEM_FILIAIS.map(k => [k, PA_FILIAIS[k]])).map(([k, n]) => `<button onclick="paSetFiltro('filial','${k}')" class="${PA_BTN} border ${f.filial === k ? 'bg-sky-700 border-sky-500 text-white' : 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700'}">${n}</button>`).join('')}
+    </div>
     <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 text-xs">
       <label class="col-span-2 md:col-span-1"><span class="text-slate-400 text-[10px] font-bold">Data por</span>
         <select class="${PA_INPUT}" onchange="paSetFiltro('campoData', this.value)">
@@ -452,7 +616,8 @@ function renderPlanoAcaoView() {
       <label><span class="text-slate-400 text-[10px] font-bold">Até</span><input type="date" class="${PA_INPUT}" value="${f.ate}" onchange="paSetFiltro('ate', this.value)"></label>
       <label><span class="text-slate-400 text-[10px] font-bold">Status</span>
         <select class="${PA_INPUT}" onchange="paSetFiltro('status', this.value)"><option value="">Todos</option>
-          ${PA_ORDEM_CARDS.map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${PA_STATUS[s].label}</option>`).join('')}</select></label>
+          <optgroup label="Planilha da gerência">${Object.keys(PA_GER).map(g => `<option value="G:${g}" ${f.status === 'G:' + g ? 'selected' : ''}>${PA_GER[g].label}</option>`).join('')}</optgroup>
+          <optgroup label="Status do app">${PA_ORDEM_CARDS.map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${PA_STATUS[s].label}</option>`).join('')}</optgroup></select></label>
       <label><span class="text-slate-400 text-[10px] font-bold">Responsável</span>
         <select class="${PA_INPUT}" onchange="paSetFiltro('resp', this.value)"><option value="">Todos</option>
           ${resps.map(x => `<option value="${paEsc(x.k)}" ${f.resp === x.k ? 'selected' : ''}>${paEsc(x.n)}</option>`).join('')}</select></label>
@@ -463,6 +628,14 @@ function renderPlanoAcaoView() {
       <div class="flex items-end"><button onclick="paLimparFiltros()" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 ${PA_BTN}">✖ Limpar</button></div>
     </div>
 
+    <div class="space-y-4">${blocos}</div>
+    <p class="text-[10px] text-slate-500">Status como na planilha: <b>Executado</b> = tem data real; <b>Vencendo</b> = prazo é hoje; <b>Pendente</b> = prazo vencido; <b>Andamento</b> = dentro do prazo. Canceladas não entram no relatório. Vencendo conta junto com Andamento no resumo.</p>
+
+    <div class="border border-slate-800 rounded-lg">
+      <button onclick="paAlternarIndicadores()" class="w-full flex justify-between items-center px-3 py-2 bg-slate-900 rounded-lg text-left">
+        <span class="font-bold text-slate-200 text-xs">📊 Indicadores e lista detalhada do app <span class="text-slate-500 font-normal">(status de trabalho, área, responsável, tempo e etapas)</span></span><span class="text-slate-400 text-xs">${st.verIndicadores ? '▾ recolher' : '▸ abrir'}</span>
+      </button>
+      ${st.verIndicadores ? `<div class="p-3 space-y-4">
     <div>
       <div class="text-[11px] font-bold text-slate-400 uppercase mb-1">Por status · ${r.total} ação(ões)</div>
       <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">${cardsStatus}</div>
@@ -485,9 +658,16 @@ function renderPlanoAcaoView() {
       </table>
     </div>
     <p class="text-[10px] text-slate-500">Tempo = dias até o prazo (ou de folga na entrega). Verde acima de 2, amarelo de 0 a 2, vermelho atrasado. <span class="text-amber-400">●</span> responsável ainda sem login no app.</p>
+      </div>` : ''}
+    </div>
   </div>`;
 }
 window.renderPlanoAcaoView = renderPlanoAcaoView;
+function paAlternarIndicadores() {
+  window._pa.verIndicadores = !window._pa.verIndicadores;
+  renderApp();
+}
+window.paAlternarIndicadores = paAlternarIndicadores;
 
 // -----------------------------------------------------------------------------
 // FORMULÁRIO DA AÇÃO (nova / editar)
@@ -501,6 +681,8 @@ function paAbrirFormAcao(id) {
   const mc = document.getElementById('modal-container');
   if (!mc) return;
   const areas = (st.areas || []).filter(x => x.ativo !== false || (a && a.area === x.area));
+  st.formEnv = a ? paEnvolvidos(a).slice() : [];
+  const filialPadrao = a ? paFilial(a) : (st.filtros.filial || st.ultimaFilial || 'ARAGUAINA');
   mc.innerHTML = `
   <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-700 rounded-xl p-5 max-w-2xl w-full shadow-2xl space-y-3 max-h-[92vh] overflow-y-auto text-xs">
     <div class="flex justify-between items-center border-b border-slate-800 pb-2">
@@ -508,12 +690,14 @@ function paAbrirFormAcao(id) {
       <button onclick="${a ? `paAbrirFicha(${Number(a.id)})` : 'closeModal()'}" class="text-slate-400 hover:text-white font-bold text-xl leading-none">✕</button>
     </div>
     ${paDatalistPessoas()}
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+      <label><span class="text-slate-400 font-bold">Filial *</span><select id="pa-f-filial" class="${PA_INPUT}">${PA_ORDEM_FILIAIS.map(k => `<option value="${k}" ${filialPadrao === k ? 'selected' : ''}>${PA_FILIAIS[k]}</option>`).join('')}</select></label>
       <label class="sm:col-span-2"><span class="text-slate-400 font-bold">Origem / reunião</span><input id="pa-f-origem" class="${PA_INPUT}" placeholder="Reunião Manutenção Quinzenal" value="${paEsc(a ? a.origem || '' : '')}"></label>
       <label><span class="text-slate-400 font-bold">Data da origem</span><input id="pa-f-origem-data" type="date" class="${PA_INPUT}" value="${a && a.origem_data ? String(a.origem_data).slice(0, 10) : ''}"></label>
     </div>
-    <label class="block"><span class="text-slate-400 font-bold">Ação (o quê?) *</span><textarea id="pa-f-acao" rows="2" class="${PA_INPUT}">${paEsc(a ? a.acao : '')}</textarea></label>
-    <label class="block"><span class="text-slate-400 font-bold">Descrição (como?)</span><textarea id="pa-f-desc" rows="3" class="${PA_INPUT}">${paEsc(a ? a.descricao || '' : '')}</textarea></label>
+    <label class="block"><span class="text-slate-400 font-bold">O que fazer *</span><textarea id="pa-f-acao" rows="2" class="${PA_INPUT}">${paEsc(a ? a.acao : '')}</textarea></label>
+    <label class="block"><span class="text-slate-400 font-bold">Por que</span><textarea id="pa-f-porque" rows="2" class="${PA_INPUT}">${paEsc(a ? a.por_que || '' : '')}</textarea></label>
+    <label class="block"><span class="text-slate-400 font-bold">Como fazer</span><textarea id="pa-f-desc" rows="3" class="${PA_INPUT}">${paEsc(a ? a.descricao || '' : '')}</textarea></label>
     <label class="block"><span class="text-slate-400 font-bold">Local (onde?)</span><input id="pa-f-local" class="${PA_INPUT}" value="${paEsc(a ? a.local || '' : '')}"></label>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <label><span class="text-slate-400 font-bold">Área</span>
@@ -521,11 +705,18 @@ function paAbrirFormAcao(id) {
         ${areas.map(x => `<option value="${paEsc(x.area)}" data-sug="${paEsc(x.responsavel_sugerido || '')}" ${a && a.area === x.area ? 'selected' : ''}>${paEsc(x.area)}</option>`).join('')}</select></label>
       <label><span class="text-slate-400 font-bold">Responsável (quem?) *</span><input id="pa-f-resp" list="pa-pessoas" class="${PA_INPUT}" placeholder="escolha ou digite um nome" value="${paEsc(a ? a.responsavel_nome || '' : '')}" oninput="this.dataset.manual='1'"></label>
     </div>
+    <div>
+      <span class="text-slate-400 font-bold">Envolvidos (aparecem na coluna QUEM, abaixo do responsável)</span>
+      <div id="pa-f-env-lista" class="flex flex-wrap gap-1.5 my-1">${paChipsEnvolvidos()}</div>
+      <div class="flex gap-2"><input id="pa-f-env" list="pa-pessoas" class="${PA_INPUT}" placeholder="escolha ou digite um nome e clique em Adicionar" onkeydown="if(event.key==='Enter'){event.preventDefault();paAddEnvolvido();}">
+        <button type="button" onclick="paAddEnvolvido()" class="bg-slate-700 hover:bg-slate-600 text-white ${PA_BTN} whitespace-nowrap">➕ Adicionar</button></div>
+    </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
       <label><span class="text-slate-400 font-bold">Início</span><input id="pa-f-inicio" type="date" class="${PA_INPUT}" value="${a && a.inicio ? String(a.inicio).slice(0, 10) : paHoje()}"></label>
       <label><span class="text-slate-400 font-bold">Prazo (final) *</span><input id="pa-f-prazo" type="date" class="${PA_INPUT}" value="${a && a.prazo ? String(a.prazo).slice(0, 10) : ''}" ${a ? 'disabled title="Use Alterar prazo na ficha (pede o motivo)"' : ''}></label>
       ${a ? '' : `<label><span class="text-slate-400 font-bold">Status</span><select id="pa-f-status" class="${PA_INPUT}">${['NAO_INICIADA', 'EM_ANDAMENTO'].map(s => `<option value="${s}">${PA_STATUS[s].label}</option>`).join('')}</select></label>`}
     </div>
+    <label class="block"><span class="text-slate-400 font-bold">Observação</span><textarea id="pa-f-obs" rows="2" class="${PA_INPUT}" placeholder="aparece na coluna Observação do relatório">${paEsc(a ? a.observacao || '' : '')}</textarea></label>
     ${a ? '<p class="text-[10px] text-slate-500">O prazo muda pelo botão <b>Alterar prazo</b> da ficha, que guarda o original e o motivo. O status muda pelos botões da ficha.</p>' : ''}
     <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
       <button onclick="${a ? `paAbrirFicha(${Number(a.id)})` : 'closeModal()'}" class="bg-slate-800 hover:bg-slate-700 text-slate-300 ${PA_BTN}">Cancelar</button>
@@ -535,6 +726,33 @@ function paAbrirFormAcao(id) {
   mc.classList.remove('hidden');
 }
 window.paAbrirFormAcao = paAbrirFormAcao;
+
+function paChipsEnvolvidos() {
+  return (window._pa.formEnv || []).map((n, i) => `<span class="bg-slate-800 border border-slate-600 text-slate-200 rounded px-2 py-0.5">${paEsc(n)} <button type="button" onclick="paRemoverEnvolvido(${i})" class="text-slate-400 hover:text-red-400 ml-1">✕</button></span>`).join('') || '<span class="text-slate-600">ninguém além do responsável</span>';
+}
+function paRedesenharEnvolvidos() {
+  const box = document.getElementById('pa-f-env-lista');
+  if (box) box.innerHTML = paChipsEnvolvidos();
+}
+function paAddEnvolvido() {
+  const inp = document.getElementById('pa-f-env');
+  if (!inp) return;
+  const v = String(inp.value || '').trim().toUpperCase();
+  if (!v) return;
+  const u = paResolverUsuario(v);
+  const nome = u ? String(u.nome).split('(')[0].trim().toUpperCase() : v;
+  const st = window._pa;
+  if (!st.formEnv.some(x => paNorm(x) === paNorm(nome))) st.formEnv.push(nome);
+  inp.value = '';
+  paRedesenharEnvolvidos();
+  inp.focus();
+}
+window.paAddEnvolvido = paAddEnvolvido;
+function paRemoverEnvolvido(i) {
+  window._pa.formEnv.splice(i, 1);
+  paRedesenharEnvolvidos();
+}
+window.paRemoverEnvolvido = paRemoverEnvolvido;
 
 function paSugerirResponsavel() {
   const sel = document.getElementById('pa-f-area');
@@ -551,7 +769,11 @@ async function paSalvarFormAcao(id) {
   const acaoTxt = val('pa-f-acao');
   const resp = val('pa-f-resp').toUpperCase();
   const prazo = val('pa-f-prazo');
-  if (!acaoTxt) { alert('Descreva a ação (o quê?).'); return; }
+  if (!acaoTxt) { alert('Descreva o que fazer.'); return; }
+  // nome digitado e não adicionado ainda também conta
+  if (val('pa-f-env')) paAddEnvolvido();
+  const filial = val('pa-f-filial') || 'ARAGUAINA';
+  const envolvidos = (window._pa.formEnv || []).filter(n => paNorm(n) !== paNorm(resp));
   if (!resp) { alert('Informe o responsável (quem?).'); return; }
   if (!id && !prazo) { alert('Informe o prazo.'); return; }
   const u = paResolverUsuario(resp);
@@ -569,21 +791,25 @@ async function paSalvarFormAcao(id) {
     const antes = Object.assign({}, a);
     Object.assign(a, {
       origem: val('pa-f-origem').toUpperCase(), origem_data: val('pa-f-origem-data'),
-      acao: acaoTxt, descricao: val('pa-f-desc'), local: val('pa-f-local').toUpperCase(),
+      filial, acao: acaoTxt, por_que: val('pa-f-porque'), descricao: val('pa-f-desc'), observacao: val('pa-f-obs'),
+      envolvidos, local: val('pa-f-local').toUpperCase(),
       area: val('pa-f-area'), responsavel_nome: u ? String(u.nome).split('(')[0].trim().toUpperCase() : resp,
       responsavel_usuario_id: u ? Number(u.id) || null : null, inicio: val('pa-f-inicio')
     });
     const salvo = await paSalvarAcao(a);
+    window._pa.ultimaFilial = filial;
     if (novo) {
       await paEvento(salvo.id, 'CRIACAO', { para: salvo.status, texto: `Ação criada · responsável ${salvo.responsavel_nome} · prazo ${paData(salvo.prazo)}` });
     } else {
       const mud = [];
-      const rot = { origem: 'Origem', origem_data: 'Data da origem', acao: 'Ação', descricao: 'Como', local: 'Onde', area: 'Área', responsavel_nome: 'Responsável', inicio: 'Início' };
+      const rot = { filial: 'Filial', origem: 'Origem', origem_data: 'Data da origem', acao: 'O que fazer', por_que: 'Por que', descricao: 'Como fazer', observacao: 'Observação', local: 'Onde', area: 'Área', responsavel_nome: 'Responsável', inicio: 'Início' };
       Object.keys(rot).forEach(k => {
         const x = String(antes[k] || '').slice(0, k.indexOf('data') >= 0 || k === 'inicio' ? 10 : 9999);
         const y = String(salvo[k] || '').slice(0, k.indexOf('data') >= 0 || k === 'inicio' ? 10 : 9999);
-        if (x !== y) mud.push(k === 'acao' || k === 'descricao' ? rot[k] : `${rot[k]}: ${x || '—'} → ${y || '—'}`);
+        if (x !== y) mud.push(['acao', 'descricao', 'por_que', 'observacao'].includes(k) ? rot[k] : `${rot[k]}: ${x || '—'} → ${y || '—'}`);
       });
+      const ea = paEnvolvidos(antes).join(', '), eb = paEnvolvidos(salvo).join(', ');
+      if (ea !== eb) mud.push(`Envolvidos: ${ea || '—'} → ${eb || '—'}`);
       if (mud.length) await paEvento(salvo.id, 'EDICAO', { texto: 'Editado: ' + mud.join('; ') });
     }
     window._pa.fichaId = salvo.id;
@@ -665,21 +891,25 @@ function paRenderFicha() {
   box.innerHTML = `
   <div class="sticky top-0 bg-slate-900 border-b border-slate-800 p-4 flex justify-between gap-3 z-10">
     <div class="min-w-0">
-      <div class="text-[11px] text-slate-400"><span class="font-mono text-amber-300">${paCodigo(a)}</span>${a.origem ? ' · Origem: ' + paEsc(a.origem) : ''}${a.origem_data ? ' · ' + paData(a.origem_data) : ''}</div>
+      <div class="text-[11px] text-slate-400"><span class="font-bold text-sky-300">${PA_FILIAIS[paFilial(a)]} · SEQ ${paSeq(a)}</span> · <span class="font-mono text-amber-300">${paCodigo(a)}</span>${a.origem ? ' · Origem: ' + paEsc(a.origem) : ''}${a.origem_data ? ' · ' + paData(a.origem_data) : ''}</div>
       <div class="text-base font-black text-white mt-0.5">${paEsc(a.acao)}</div>
     </div>
     <div class="flex items-start gap-2 shrink-0">
+      ${paSeloGer(a)}
       ${paSeloAcao(a)}
       ${t !== null ? `<span class="border px-2 py-0.5 rounded text-[10px] font-bold ${paTempoCls(t)}">${t < 0 ? Math.abs(t) + ' d de atraso' : t + ' d'}</span>` : ''}
       <button onclick="paFecharFicha()" class="text-slate-400 hover:text-white font-bold text-xl leading-none ml-2">✕</button>
     </div>
   </div>
   <div class="p-4 space-y-4">
-    ${a.descricao ? `<div class="text-slate-300 whitespace-pre-wrap"><span class="text-slate-500 font-bold">Como: </span>${paEsc(a.descricao)}</div>` : ''}
+    ${a.por_que ? `<div class="text-slate-300 whitespace-pre-wrap"><span class="text-slate-500 font-bold">Por que: </span>${paEsc(a.por_que)}</div>` : ''}
+    ${a.descricao ? `<div class="text-slate-300 whitespace-pre-wrap"><span class="text-slate-500 font-bold">Como fazer: </span>${paEsc(a.descricao)}</div>` : ''}
+    ${a.observacao ? `<div class="text-slate-300 whitespace-pre-wrap"><span class="text-slate-500 font-bold">Observação: </span>${paEsc(a.observacao)}</div>` : ''}
     ${a.motivo_status && ['AGUARDANDO', 'CANCELADA'].includes(a.status) ? `<div class="bg-amber-950/40 border border-amber-800 text-amber-200 rounded p-2"><b>Motivo (${PA_STATUS[a.status].label}):</b> ${paEsc(a.motivo_status)}</div>` : ''}
     <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
       ${info('Área', paEsc(a.area))}
       ${info('Responsável', paEsc(a.responsavel_nome) + (a.responsavel_nome && !paResolverUsuario(a.responsavel_nome) ? ' <span class="text-amber-400 text-[10px]">(sem login)</span>' : ''))}
+      ${info('Envolvidos', paEnvolvidos(a).map(paEsc).join('<br>'))}
       ${info('Onde', paEsc(a.local))}
       ${info('Início', paData(a.inicio))}
       ${info('Prazo', paData(a.prazo) + (a.prazo_original && String(a.prazo_original).slice(0, 10) !== String(a.prazo || '').slice(0, 10) ? ` <span class="text-slate-500">(orig. ${paData(a.prazo_original)})</span>` : '') + (a.qtd_adiamentos ? ` <span class="text-amber-400 text-[10px]">adiada ${a.qtd_adiamentos}x</span>` : ''))}
@@ -938,7 +1168,7 @@ function paPessoasSemAcesso() {
     if (!mapa.has(k)) mapa.set(k, { nome: String(nome).toUpperCase(), acoes: 0, etapas: 0 });
     mapa.get(k)[tipo]++;
   };
-  (window._pa.acoes || []).forEach(a => add(a.responsavel_nome, 'acoes'));
+  (window._pa.acoes || []).forEach(a => { add(a.responsavel_nome, 'acoes'); paEnvolvidos(a).forEach(n => add(n, 'acoes')); });
   (window._pa.etapas || []).forEach(e => add(e.responsavel_nome, 'etapas'));
   return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome));
 }
@@ -1029,39 +1259,27 @@ function paSeloPdf(a) {
   const ef = paStatusEfetivo(a);
   return `<span class="selo" style="background:${PA_STATUS[ef].pdf}">${PA_STATUS[ef].label}${paPrazoVencidoAguardando(a) ? ' · prazo vencido' : ''}</span>`;
 }
+function paSeloGerPdf(a) {
+  const g = PA_GER[paStatusGer(a)];
+  return `<span class="selo" style="background:${g.bg};color:${g.cor};border:1px solid #999">${g.label}</span>`;
+}
 function paImprimirPainel() {
-  const lista = paFiltrar();
-  if (!lista.length) { alert('Nenhuma ação com os filtros atuais.'); return; }
-  const r = paResumo(lista);
+  // 7.19.0: no padrão da planilha da gerência, uma folha por filial.
+  const lista = paListaRelatorio();
+  if (!lista.length && !window._pa.filtros.filial) { alert('Nenhuma ação com os filtros atuais.'); return; }
   const logo = new URL(PA_LOGO, location.href).href;
-  const blocoTab = (titulo, linhas) => `<div class="bloco"><h3>${titulo}</h3><table>${linhas}</table></div>`;
-  const stLin = PA_ORDEM_CARDS.filter(s => r.porStatus[s]).map(s => `<tr><td>${PA_STATUS[s].label}</td><td class="c">${r.porStatus[s]}</td><td class="c">${r.pct(r.porStatus[s])}%</td></tr>`).join('');
-  const arLin = Object.keys(r.porArea).sort((a, b) => r.porArea[b] - r.porArea[a]).map(k => `<tr><td>${paEsc(k)}</td><td class="c">${r.porArea[k]}</td><td class="c">${r.pct(r.porArea[k])}%</td></tr>`).join('');
-  const rsLin = Object.keys(r.porResp).sort((a, b) => r.porResp[b].qtd - r.porResp[a].qtd).map(k => `<tr><td>${paEsc(k)}</td><td class="c">${r.porResp[k].qtd}</td><td class="c">${r.pct(r.porResp[k].qtd)}%</td><td class="c" style="color:#b91c1c">${r.porResp[k].atrasadas || ''}</td></tr>`).join('');
-  const linhas = lista.map(a => {
-    const p = paProgresso(a.id);
-    return `<tr>
-      <td class="nw"><b>${paCodigo(a)}</b></td>
-      <td><b>${paEsc(a.acao)}</b>${a.origem ? `<div class="mut">Origem: ${paEsc(a.origem)}${a.origem_data ? ' · ' + paData(a.origem_data) : ''}</div>` : ''}</td>
-      <td>${paEsc(a.descricao || '')}</td>
-      <td>${paEsc(a.local || '')}</td>
-      <td>${paEsc(a.area || '')}</td>
-      <td>${paEsc(a.responsavel_nome || '')}</td>
-      <td class="nw">${paData(a.inicio)}</td>
-      <td class="nw">${paData(a.prazo)}${a.qtd_adiamentos ? `<div class="mut">adiada ${a.qtd_adiamentos}x</div>` : ''}</td>
-      <td class="nw">${paData(a.data_realizada)}</td>
-      <td>${paSeloPdf(a)}</td>
-      <td class="c">${paTempoPdf(paTempo(a))}</td>
-      <td class="c nw">${p ? `${p.feitas}/${p.total}` : ''}</td>
-    </tr>`;
-  }).join('');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>PLANO DE AÇÃO ${paNomeArquivo('', '').trim().replace(/\.$/, '')}</title><style>@page{size:A4 landscape;margin:8mm}${PA_CSS_PDF}</style></head><body>
-    <div class="cab"><img src="${logo}"><div><h1>PLANO DE AÇÃO</h1><div class="sub">${paEsc(paTextoFiltros())} · ${r.total} ação(ões) · impresso em ${paDataHora(paAgora())} por ${paEsc(paUsuario())}</div></div></div>
-    <div class="cards">${blocoTab('Por status', stLin)}${blocoTab('Por área', arLin)}${blocoTab('Por responsável <span style="color:#b91c1c;font-weight:normal">(atrasadas)</span>', rsLin)}</div>
-    <table><thead><tr><th>Código</th><th>Ação (o quê?)</th><th>Como?</th><th>Onde?</th><th>Área</th><th>Quem?</th><th>Início</th><th>Prazo</th><th>Realizada</th><th>Status</th><th>Tempo</th><th>Etapas</th></tr></thead>
-    <tbody>${linhas}</tbody></table>
+  const filiais = paFiliaisDoRelatorio(lista);
+  const folhas = filiais.map((fil, i) => `<div style="${i ? 'page-break-before:always;break-before:page;' : ''}">${paBlocoGerencia(fil, lista.filter(a => paFilial(a) === fil), { logo })}</div>`).join('');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>PLANO DE AÇÃO ${filiais.map(k => PA_FILIAIS[k]).join(' e ')}</title><style>@page{size:A4 landscape;margin:7mm}
+    *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    html,body{margin:0;background:#fff;color:#000}
+    @media screen{body{padding:10px}}
+    thead{display:table-header-group} tr.evitar{page-break-inside:avoid;break-inside:avoid}
+    .rod{font-family:Arial,sans-serif;font-size:8px;color:#666;margin-top:4px;text-align:right}
+  </style></head><body>${folhas}
+    <div class="rod">${paEsc(paTextoFiltros())} · impresso em ${paDataHora(paAgora())} por ${paEsc(paUsuario())}</div>
   </body></html>`;
-  paAbrirImpressao(html, `Imprimir plano de ação · ${r.total} ação(ões)`);
+  paAbrirImpressao(html, `Imprimir plano de ação · ${filiais.map(k => PA_FILIAIS[k]).join(' e ')}`);
 }
 window.paImprimirPainel = paImprimirPainel;
 
@@ -1074,10 +1292,12 @@ function paImprimirAcao(id) {
   const fotos = l => (Array.isArray(l) && l.length) ? `<div style="margin-top:3px">${l.map(c => `<img src="${paEsc(paUrlFoto(c))}" crossorigin="anonymous" style="height:90px;margin:2px;border:1px solid #ccc;border-radius:3px">`).join('')}</div>` : '';
   const campo = (r, v) => `<td style="width:25%"><div class="mut">${r}</div><b>${v || '—'}</b></td>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>PLANO DE AÇÃO ${paCodigo(a)}</title><style>@page{size:A4 portrait;margin:10mm}${PA_CSS_PDF} td{font-size:10px}</style></head><body>
-    <div class="cab"><img src="${logo}"><div><h1>PLANO DE AÇÃO · ${paCodigo(a)}</h1><div class="sub">${a.origem ? 'Origem: ' + paEsc(a.origem) + (a.origem_data ? ' · ' + paData(a.origem_data) : '') + ' · ' : ''}impresso em ${paDataHora(paAgora())}</div></div></div>
-    <table><tr><td colspan="4" style="font-size:13px"><div class="mut">Ação (o quê?)</div><b>${paEsc(a.acao)}</b></td></tr>
-      <tr><td colspan="4"><div class="mut">Descrição (como?)</div>${paEsc(a.descricao || '—').replace(/\n/g, '<br>')}</td></tr>
-      <tr>${campo('Área', paEsc(a.area))}${campo('Responsável (quem?)', paEsc(a.responsavel_nome))}${campo('Local (onde?)', paEsc(a.local))}${campo('Status', paSeloPdf(a))}</tr>
+    <div class="cab"><img src="${logo}"><div><h1>PLANO DE AÇÃO - ${PA_FILIAIS[paFilial(a)]} · SEQ ${paSeq(a)}</h1><div class="sub">${a.origem ? 'Origem: ' + paEsc(a.origem) + (a.origem_data ? ' · ' + paData(a.origem_data) : '') + ' · ' : ''}impresso em ${paDataHora(paAgora())}</div></div></div>
+    <table><tr><td colspan="4" style="font-size:13px"><div class="mut">O que fazer</div><b>${paEsc(a.acao)}</b></td></tr>
+      <tr><td colspan="4"><div class="mut">Por que</div>${paEsc(a.por_que || '—').replace(/\n/g, '<br>')}</td></tr>
+      <tr><td colspan="4"><div class="mut">Como fazer</div>${paEsc(a.descricao || '—').replace(/\n/g, '<br>')}</td></tr>
+      <tr>${campo('Quem (envolvidos)', paQuem(a).map(paEsc).join('<br>'))}${campo('Área', paEsc(a.area))}${campo('Local (onde?)', paEsc(a.local))}${campo('Status', paSeloGerPdf(a) + ' ' + paSeloPdf(a))}</tr>
+      ${a.observacao ? `<tr><td colspan="4"><div class="mut">Observação</div>${paEsc(a.observacao).replace(/\n/g, '<br>')}</td></tr>` : ''}
       <tr>${campo('Início', paData(a.inicio))}${campo('Prazo', paData(a.prazo) + (a.qtd_adiamentos ? ` (orig. ${paData(a.prazo_original)}, adiada ${a.qtd_adiamentos}x)` : ''))}${campo('Realizada', paData(a.data_realizada))}${campo('Tempo (dias)', paTempo(a) === null ? '' : paTempoPdf(paTempo(a)))}</tr>
       ${a.motivo_status && ['AGUARDANDO', 'CANCELADA'].includes(a.status) ? `<tr><td colspan="4"><div class="mut">Motivo</div>${paEsc(a.motivo_status)}</td></tr>` : ''}
     </table>
@@ -1115,28 +1335,115 @@ function paDataXls(iso) {
   const p = String(iso).slice(0, 10).split('-').map(Number);
   return new Date(Date.UTC(p[0], p[1] - 1, p[2]));
 }
+// 7.19.0: aba no padrão exato de "Plano Ação - Filial Palmas.xlsx" (B:J,
+// título B2:F5, resumo G2:I5, lema J2:J5, cabeçalho 6-7, dados da linha 8).
+function paAbaGerencia(wb, filial, acoes, logoId) {
+  const nomeAba = filial === 'PALMAS' ? 'Plano de Ação Palmas' : 'Plano de Ação Arag';
+  const ws = wb.addWorksheet(nomeAba, {
+    views: [{ state: 'frozen', ySplit: 7, showGridLines: false, zoomScale: 85 }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', scale: 76, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }
+  });
+  ws.pageSetup.printTitlesRow = '6:7';
+  ws.columns = [0.45, 5, 32.27, 29.54, 41.82, 15.9, 8.18, 8.18, 14.54, 29.54].map(w => ({ width: w }));
+  const fino = { style: 'thin', color: { argb: 'FF000000' } };
+  const grosso = { style: 'medium', color: { argb: 'FF000000' } };
+  const caixa = (c, b) => { c.border = { top: b || fino, left: b || fino, bottom: b || fino, right: b || fino }; };
+  const TNR = (sz, extra) => Object.assign({ name: 'Times New Roman', size: sz }, extra || {});
+  const meio = (h, wrap) => ({ horizontal: h || 'center', vertical: 'middle', wrapText: wrap !== false });
+  const CAB = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD6DCE4' } };
+  [2, 3, 4, 5].forEach(r => { ws.getRow(r).height = r === 5 ? 16.5 : 15.75; });
+
+  // título
+  ws.mergeCells('B2:F5');
+  const t = ws.getCell('B2');
+  t.value = 'PLANO DE AÇÃO - ' + PA_FILIAIS[filial];
+  t.font = { name: 'Aptos Black', size: 22, bold: true, color: { argb: 'FF002060' } };
+  t.alignment = meio('center');
+  caixa(t, grosso);
+  if (logoId !== null && logoId !== undefined) ws.addImage(logoId, { tl: { col: 1.15, row: 1.15 }, ext: { width: 110, height: 60 } });
+
+  // resumo (Vencendo entra em Andamento; canceladas fora)
+  const r = paResumoGer(acoes);
+  const res = [['EXECUTADO', 'Executado', 'FF3AFA06'], ['ANDAMENTO', 'Andamento', 'FFFFFFC1'], ['PENDENTE', 'Pendente', 'FFFF0000']];
+  res.forEach(([k, rot, cor], i) => {
+    const lin = 2 + i;
+    const q = r.c[k];
+    const cp = ws.getCell(lin, 7); cp.value = r.total ? q / r.total : 0; cp.numFmt = '0%'; cp.font = TNR(10, { bold: true }); cp.alignment = meio(); caixa(cp);
+    const cq = ws.getCell(lin, 8); cq.value = q; cq.font = TNR(10); cq.alignment = meio(); caixa(cq);
+    const cl = ws.getCell(lin, 9); cl.value = rot; cl.font = TNR(10); cl.alignment = meio(); cl.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cor } }; caixa(cl);
+  });
+  const tp = ws.getCell(5, 7); tp.value = r.total ? 1 : 0; tp.numFmt = '0%'; tp.font = TNR(10); tp.alignment = meio(); caixa(tp);
+  const tq = ws.getCell(5, 8); tq.value = r.total; tq.font = TNR(10); tq.alignment = meio(); caixa(tq);
+  const tl = ws.getCell(5, 9); tl.value = 'TOTAL'; tl.font = TNR(10); tl.alignment = meio(); caixa(tl);
+
+  // lema
+  ws.mergeCells('J2:J5');
+  const l = ws.getCell('J2');
+  l.value = PA_LEMA.join('\n');
+  l.font = { name: 'Aptos Black', size: 12, bold: true, color: { argb: 'FFC00000' } };
+  l.alignment = meio('center');
+  caixa(l, grosso);
+
+  // cabeçalho 6-7
+  ws.getRow(6).height = 17.5; ws.getRow(7).height = 25.5;
+  [['B', 'SEQ', 12], ['C', 'O QUE FAZER', 14], ['D', 'POR QUE', 14], ['E', 'COMO FAZER', 14], ['F', 'QUEM\nEnvolvidos', 14], ['I', 'Status', 12], ['J', 'Observação', 14]].forEach(([col, txt, sz]) => {
+    ws.mergeCells(`${col}6:${col}7`);
+    const c = ws.getCell(`${col}6`);
+    c.value = txt; c.font = TNR(sz, { bold: true }); c.alignment = meio(); c.fill = CAB; caixa(c);
+  });
+  ws.mergeCells('G6:H6');
+  const pz = ws.getCell('G6'); pz.value = 'Prazos'; pz.font = TNR(14, { bold: true }); pz.alignment = meio(); pz.fill = CAB; caixa(pz);
+  [['G7', 'Prev'], ['H7', 'Real']].forEach(([ref, txt]) => { const c = ws.getCell(ref); c.value = txt; c.font = TNR(14, { bold: true }); c.alignment = meio(); c.fill = CAB; caixa(c); });
+
+  // linhas
+  acoes.forEach((a, i) => {
+    const lin = 8 + i;
+    const g = PA_GER[paStatusGer(a)];
+    const vals = [null, Number(paSeq(a)) || null, a.acao || '', a.por_que || '', a.descricao || '', paQuem(a).join('\n'), paDataXls(a.prazo), paDataXls(a.data_realizada), g.label, a.observacao || ''];
+    const row = ws.getRow(lin);
+    vals.forEach((v, j) => { if (j) row.getCell(j + 1).value = v; });
+    for (let j = 2; j <= 10; j++) {
+      const c = row.getCell(j);
+      caixa(c);
+      if (j === 3 || j === 5) { c.font = { name: 'Calibri', size: 12 }; c.alignment = meio('justify'); }
+      else if (j === 4) { c.font = TNR(11); c.alignment = meio('justify'); }
+      else if (j === 2) { c.font = TNR(12); c.numFmt = '00'; c.alignment = meio(); }
+      else if (j === 7 || j === 8) { c.font = TNR(10); c.numFmt = 'dd/mm/yy;@'; c.alignment = meio(); }
+      else if (j === 9) { c.font = TNR(8); c.alignment = meio(); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: g.xls } }; }
+      else if (j === 10) { c.font = TNR(12, { bold: true, color: { argb: 'FF00B050' } }); c.alignment = meio(); }
+      else { c.font = TNR(11); c.alignment = meio(); }
+    }
+    // altura aproximada pelo maior texto (Excel não ajusta sozinho em célula gerada)
+    const linhasTxt = (txt, larg) => String(txt || '').split('\n').reduce((n, p) => n + Math.max(1, Math.ceil(p.length / larg)), 0);
+    const h = Math.max(linhasTxt(a.acao, 30), linhasTxt(a.por_que, 30), linhasTxt(a.descricao, 40), paQuem(a).length, linhasTxt(a.observacao, 24));
+    row.height = Math.max(31, Math.min(400, h * 16 + 6));
+  });
+  ws.pageSetup.printArea = `A1:J${Math.max(8, 7 + acoes.length)}`;
+  return ws;
+}
 async function paExportarXlsx() {
   const lista = paFiltrar();
-  if (!lista.length) { alert('Nenhuma ação com os filtros atuais.'); return; }
+  if (!lista.length && !window._pa.filtros.filial) { alert('Nenhuma ação com os filtros atuais.'); return; }
   showToast('⏳ Gerando Excel…', 'warning');
   try {
     const ExcelJS = await paCarregarExcelJS();
     const wb = new ExcelJS.Workbook();
     wb.creator = 'JR-Oper';
-    const ws = wb.addWorksheet('AÇÕES', { views: [{ state: 'frozen', ySplit: 4 }] });
+    let logoId = null;
+    try { logoId = wb.addImage({ base64: await paLogoBase64(), extension: 'png' }); } catch (_) { /* sai sem logo */ }
+    const listaRel = paListaRelatorio();
+    paFiliaisDoRelatorio(listaRel).forEach(fil => paAbaGerencia(wb, fil, listaRel.filter(a => paFilial(a) === fil), logoId));
+    const ws = wb.addWorksheet('DETALHADO', { views: [{ state: 'frozen', ySplit: 4 }] });
     const cols = [
-      ['Código', 10], [' Ação (O quê?)', 40], ['Descrição das ações (Como?)', 45], ['Área', 18], ['Responsável (Quem?)', 20],
+      ['Código', 10], ['Filial', 12], ['SEQ', 6], ['O que fazer', 40], ['Por que', 32], ['Como fazer', 45], ['Área', 18], ['Responsável', 20], ['Envolvidos', 24],
       ['Local (Onde?)', 20], ['Origem', 24], ['Início', 11], ['Final (Prazo)', 12], ['Prazo original', 12], ['Adiamentos', 10],
-      ['Comentário (última atualização)', 40], ['Data Realizada', 12], ['Status', 16], ['Tempo', 8], ['Etapas', 9]
+      ['Comentário (última atualização)', 40], ['Observação', 30], ['Data Realizada', 12], ['Status planilha', 13], ['Status app', 16], ['Tempo', 8], ['Etapas', 9]
     ];
     ws.columns = cols.map(([, w]) => ({ width: w }));
-    try {
-      const logo = wb.addImage({ base64: await paLogoBase64(), extension: 'png' });
-      ws.addImage(logo, { tl: { col: 0.2, row: 0.1 }, ext: { width: 120, height: 66 } });
-    } catch (_) { /* sem logo o arquivo sai do mesmo jeito */ }
+    if (logoId !== null) ws.addImage(logoId, { tl: { col: 0.2, row: 0.1 }, ext: { width: 120, height: 66 } });
     ws.mergeCells(1, 2, 2, cols.length);
     const tit = ws.getCell(1, 2);
-    tit.value = 'PLANO DE AÇÃO';
+    tit.value = 'PLANO DE AÇÃO - DETALHADO';
     tit.font = { bold: true, size: 20, color: { argb: 'FF14532D' } };
     tit.alignment = { vertical: 'middle', horizontal: 'center' };
     ws.getRow(1).height = 28; ws.getRow(2).height = 28;
@@ -1159,36 +1466,37 @@ async function paExportarXlsx() {
       const ef = paStatusEfetivo(a);
       const t = paTempo(a);
       const row = ws.addRow([
-        paCodigo(a), a.acao, a.descricao || '', a.area || '', a.responsavel_nome || '', a.local || '',
+        paCodigo(a), PA_FILIAIS[paFilial(a)], paSeq(a), a.acao, a.por_que || '', a.descricao || '', a.area || '', a.responsavel_nome || '', paEnvolvidos(a).join('\n'), a.local || '',
         [a.origem, a.origem_data ? paData(a.origem_data) : ''].filter(Boolean).join(' · '),
         paDataXls(a.inicio), paDataXls(a.prazo), paDataXls(a.prazo_original), a.qtd_adiamentos || 0,
-        ult ? `${paData(ult.criado_em)} ${ult.autor || ''}: ${ult.texto || ''}` : '',
-        paDataXls(a.data_realizada), PA_STATUS[ef].label.toUpperCase() + (paPrazoVencidoAguardando(a) ? ' (PRAZO VENCIDO)' : ''),
+        ult ? `${paData(ult.criado_em)} ${ult.autor || ''}: ${ult.texto || ''}` : '', a.observacao || '',
+        paDataXls(a.data_realizada), PA_GER[paStatusGer(a)].label, PA_STATUS[ef].label.toUpperCase() + (paPrazoVencidoAguardando(a) ? ' (PRAZO VENCIDO)' : ''),
         t, p ? `${p.feitas}/${p.total}` : ''
       ]);
       row.eachCell({ includeEmpty: true }, (c, n) => {
         c.border = borda;
-        c.alignment = { vertical: 'top', wrapText: [2, 3, 12].includes(n), horizontal: [1, 8, 9, 10, 11, 13, 15, 16].includes(n) ? 'center' : 'left' };
-        if ([8, 9, 10, 13].includes(n)) c.numFmt = 'dd/mm/yyyy';
+        c.alignment = { vertical: 'top', wrapText: [4, 5, 6, 9, 16, 17].includes(n), horizontal: [1, 2, 3, 12, 13, 14, 15, 18, 19, 21, 22].includes(n) ? 'center' : 'left' };
+        if ([12, 13, 14, 18].includes(n)) c.numFmt = 'dd/mm/yyyy';
       });
-      row.getCell(14).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PA_STATUS[ef].xls } };
-      row.getCell(14).font = { bold: true };
+      row.getCell(19).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PA_GER[paStatusGer(a)].xls } };
+      row.getCell(20).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PA_STATUS[ef].xls } };
+      row.getCell(20).font = { bold: true };
       if (t !== null) {
-        row.getCell(15).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: t > 2 ? 'FFBBF7D0' : t >= 0 ? 'FFFDE68A' : 'FFFECACA' } };
-        row.getCell(15).font = { bold: true };
+        row.getCell(21).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: t > 2 ? 'FFBBF7D0' : t >= 0 ? 'FFFDE68A' : 'FFFECACA' } };
+        row.getCell(21).font = { bold: true };
       }
     });
     ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + lista.length, column: cols.length } };
 
     const we = wb.addWorksheet('ETAPAS', { views: [{ state: 'frozen', ySplit: 1 }] });
-    we.columns = [{ header: 'Código', width: 10 }, { header: 'Ação', width: 40 }, { header: 'Nº', width: 5 }, { header: 'Etapa', width: 45 },
+    we.columns = [{ header: 'Código', width: 10 }, { header: 'O que fazer', width: 40 }, { header: 'Nº', width: 5 }, { header: 'Etapa', width: 45 },
       { header: 'Responsável', width: 20 }, { header: 'Prazo', width: 12 }, { header: 'Status', width: 16 }, { header: 'Realizada', width: 12 }, { header: 'Fotos', width: 7 }];
     we.getRow(1).eachCell(c => {
       c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14532D' } };
     });
     lista.forEach(a => paEtapasDa(a.id).forEach((e, i) => {
-      const row = we.addRow([paCodigo(a), a.acao, i + 1, e.descricao, e.responsavel_nome || '', paDataXls(e.prazo), PA_STATUS[e.status].label.toUpperCase(), paDataXls(e.data_realizada), (e.fotos_paths || []).length]);
+      const row = we.addRow([`${paCodigo(a)} (${PA_FILIAIS[paFilial(a)]} ${paSeq(a)})`, a.acao, i + 1, e.descricao, e.responsavel_nome || '', paDataXls(e.prazo), PA_STATUS[e.status].label.toUpperCase(), paDataXls(e.data_realizada), (e.fotos_paths || []).length]);
       row.getCell(6).numFmt = 'dd/mm/yyyy'; row.getCell(8).numFmt = 'dd/mm/yyyy';
       row.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PA_STATUS[e.status].xls } };
       row.eachCell({ includeEmpty: true }, c => { c.border = borda; c.alignment = { vertical: 'top', wrapText: true }; });
