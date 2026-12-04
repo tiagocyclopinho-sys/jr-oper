@@ -621,3 +621,13 @@ partir do branch `main` do GitHub.
 - Tabela `bkp_itens_devolucao_limpeza_20260918` sem RLS.
 - Próximo passo planejado: visão individual do colaborador (depois de validar a
   visão geral).
+
+## Plano de Ação no padrão da gerência (7.19.0, migration 98 APLICADA em 04/12/2026)
+- A gerência só lê o plano no formato de "Plano Ação - Filial Palmas.xlsx": uma folha por filial
+  (PALMAS / ARAGUAINA, campo `pa_acoes.filial`), SEQ por filial (ordem de `numero`), colunas
+  O QUE FAZER | POR QUE (`por_que`) | COMO FAZER (`descricao`) | QUEM (responsável + `envolvidos` JSONB)
+  | Prev (`prazo`) | Real (`data_realizada`) | Status | Observação (`observacao`).
+- Status do relatório é automático (`paStatusGer`): Executado = Realizada; Vencendo = prazo hoje;
+  Pendente = prazo vencido; Andamento = resto. Canceladas fora. Vencendo soma em Andamento no resumo.
+- Tela, impressão e Excel usam o mesmo bloco (`paBlocoGerencia` / `paAbaGerencia`). Não mudar o
+  layout sem o Tiago: a gerência não aceita formato diferente.
