@@ -1,0 +1,13 @@
+-- =============================================================================
+-- MIGRATION 99 — Plano de Ação: itens dentro de cada plano (04/12/2026, v7.20.0)
+-- =============================================================================
+-- Pedido do Tiago: um plano (uma linha) por veículo, e dentro da linha os
+-- vários itens do que precisa ser feito nele (multi-item). Cada item:
+--   { "o_que": "Falha elétrica no aparelho", "como": "Diagnóstico e corretiva",
+--     "feito": true }
+-- O QUE FAZER mostra o título + "1 - <o_que>"; COMO FAZER mostra
+-- "1 - <como> - OK" quando feito (como a planilha da gerência).
+-- A ficha (etapas, linha do tempo, fotos) saiu da tela; as tabelas ficam.
+-- Só acrescenta coluna. Idempotente.
+-- =============================================================================
+ALTER TABLE pa_acoes ADD COLUMN IF NOT EXISTS itens JSONB NOT NULL DEFAULT '[]'::jsonb;
