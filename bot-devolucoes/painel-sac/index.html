@@ -291,13 +291,19 @@ async function abrir(id) {
   const box = $("detalhe");
   box.innerHTML = '<div class="vazio">Carregando…</div>';
   try {
-    const { solicitacao: s, itens, anexos, historico } = await api("painel_detalhe", { params: { id } });
+    const { solicitacao: s, itens, anexos, historico, relato = [] } = await api("painel_detalhe", { params: { id } });
     const mapa = s.latitude != null
       ? `<a href="https://www.google.com/maps?q=${s.latitude},${s.longitude}" target="_blank" rel="noopener">Abrir no mapa</a>`
       : esc(s.localizacao_justificativa ? "Não enviada: " + s.localizacao_justificativa : "Não enviada");
     const canhoto = anexos.some((a) => a.tipo === "canhoto")
       ? "Enviado" : esc(s.canhoto_justificativa ? "Sem canhoto: " + s.canhoto_justificativa : "Não enviado");
-    const fotos = anexos.filter((a) => a.url).map((a) => `
+    const ehAudio = (a) => /^(voice|audio)$/.test(a.midia || "") || /^audio\//.test(a.mime || "");
+    const ehFoto = (a) => (a.midia === "photo" || /^image\//.test(a.mime || "")) && !ehAudio(a);
+    const audios = anexos.filter((a) => a.url && ehAudio(a)).map((a) => `<audio controls preload="none" src="${esc(a.url)}" style="width:100%;margin:4px 0"></audio>`).join("");
+    const outros = anexos.filter((a) => a.url && !ehAudio(a) && !ehFoto(a)).map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">Abrir arquivo</a>`).join(" · ");
+    const semArquivo = anexos.filter((a) => !a.url).length;
+    const relatoHtml = relato.map((m) => `<li>${m.tipo === "audio" ? "🎤" : m.tipo === "correcao" ? "✏️" : "💬"} ${esc(m.texto)}</li>`).join("");
+    const fotos = anexos.filter((a) => a.url && ehFoto(a)).map((a) => `
       <a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="${a.tipo === "canhoto" ? "Canhoto" : "Foto do produto"}" loading="lazy"><span>${a.tipo === "canhoto" ? "Canhoto" : "Produto"}</span></a>`).join("");
     const resumo = resumoTexto(s, itens);
 
@@ -325,8 +331,12 @@ async function abrir(id) {
         <dt>Localização</dt><dd>${mapa}</dd>
         ${s.observacoes ? `<dt>Observações</dt><dd>${esc(s.observacoes)}</dd>` : ""}
       </dl>
-      <h3>Fotos (${anexos.length})</h3>
+      ${relatoHtml ? `<h3>O que o motorista disse</h3><ul class="hist">${relatoHtml}</ul>` : ""}
+      <h3>Fotos (${anexos.filter(ehFoto).length})</h3>
       ${fotos ? `<div class="fotos">${fotos}</div>` : '<div class="sub" style="color:var(--cinza)">Sem fotos.</div>'}
+      ${audios ? `<h3>Áudios</h3>${audios}` : ""}
+      ${outros ? `<h3>Outros arquivos</h3><div>${outros}</div>` : ""}
+      ${semArquivo ? `<div class="sub" style="color:var(--cinza)">${semArquivo} arquivo(s) não baixado(s): veja na conversa do WhatsApp.</div>` : ""}
       <h3>Resumo para copiar</h3>
       <div class="resumo" id="resumo">${esc(resumo)}</div>
       <div class="acoes"><button type="button" class="btn" id="copiar">Copiar resumo</button></div>
