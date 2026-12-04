@@ -638,3 +638,5 @@ partir do branch `main` do GitHub.
   cards do sistema; impressão e Excel continuam com o resumo da planilha.
 - 7.21.0: a TELA usa `paTabelaTela` (visual escuro do sistema, mesmas colunas); a cara de planilha
   (`paBlocoGerencia`/`paAbaGerencia`) ficou só na impressão e no Excel — pedido do Tiago em 04/12.
+- 7.22.0: tela com larguras fixas e "ver mais" (4 linhas) em Por que/Como/Observação; status na linha
+  (✔ Executar grava o Real; ↺ Reabrir apaga) e quadro de Status no cadastro. Status segue automático.
