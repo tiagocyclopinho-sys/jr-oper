@@ -636,3 +636,5 @@ partir do branch `main` do GitHub.
   "1 - como - OK". SEM ficha/detalhamento (etapas, linha do tempo e fotos saíram da tela; tabelas
   ficam). Clique na linha = cadastro. Real preenchido = Executado. Na TELA o resumo e o lema viraram
   cards do sistema; impressão e Excel continuam com o resumo da planilha.
+- 7.21.0: a TELA usa `paTabelaTela` (visual escuro do sistema, mesmas colunas); a cara de planilha
+  (`paBlocoGerencia`/`paAbaGerencia`) ficou só na impressão e no Excel — pedido do Tiago em 04/12.
