@@ -5064,6 +5064,29 @@ class Store {
     ).length;
   }
 
+  // 7.23.0 (05/12/2026): exclusão de medida emitida em dobro. Antes não havia
+  // 2ª via, então reimprimir só era possível emitindo de novo — e cada
+  // emissão cria uma medida nova (MD-0008/MD-0009 do mesmo colaborador).
+  // Soft delete: some do painel e da reincidência, mas fica no banco e
+  // pode ser desfeito. A tabela não tem deleted_by, por isso o registro de
+  // quem excluiu vai para o audit_logs.
+  excluirMedidaDisciplinar(id) {
+    const m = (this.data.medidas_disciplinares || []).find(x => x.id === id);
+    if (!m || m.is_deleted) return { success: false, message: 'Medida não encontrada ou já excluída.' };
+    m.is_deleted = true;
+    m.deleted_at = agoraIsoBrasilia();
+    this.logAudit({
+      acao: 'EXCLUSAO',
+      modulo: 'MEDIDAS_DISCIPLINARES',
+      registro_id: id,
+      diff: { numero_medida: m.numero_medida, tipo: m.tipo, colaborador_nome: m.colaborador_nome, data_ocorrencia: m.data_ocorrencia }
+    });
+    const salvou = this.save();
+    return salvou
+      ? { success: true, medida: m }
+      : { success: false, message: 'Não foi possível salvar a exclusão neste dispositivo. Tente novamente.' };
+  }
+
   // ===== ACOMPANHAMENTO DE FUNCIONÁRIO / DOSSIÊ MOTORISTA (Parte B do
   // documento de 18/08/2026) =====
   // Três seções da planilha anexa que não têm fonte de dado em nenhum

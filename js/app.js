@@ -13219,11 +13219,12 @@ function renderPainelMedidasDisciplinares() {
                 <th class="p-2">Alíneas CLT</th>
                 <th class="p-2">Motivo</th>
                 <th class="p-2">Gestor</th>
+                <th class="p-2 text-center">Ações</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800">
               ${medidas.length === 0
-                ? '<tr><td colspan="8" class="p-6 text-center text-slate-500">Nenhuma medida encontrada.</td></tr>'
+                ? '<tr><td colspan="9" class="p-6 text-center text-slate-500">Nenhuma medida encontrada.</td></tr>'
                 : medidas.map(m => `
                   <tr class="hover:bg-slate-800/40">
                     <td class="p-2 font-mono text-slate-400">${m.numero_medida || '—'}</td>
@@ -13234,6 +13235,10 @@ function renderPainelMedidasDisciplinares() {
                     <td class="p-2">${m.alineas_clt || '—'}</td>
                     <td class="p-2 max-w-[220px]"><div class="truncate" title="${(m.motivo||'').replace(/"/g,'&quot;')}">${m.motivo || '—'}</div></td>
                     <td class="p-2">${m.gestor || '—'}</td>
+                    <td class="p-2 whitespace-nowrap text-center">
+                      <button onclick="reimprimirMedidaDisciplinar('${m.id}')" class="bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-2 py-1 rounded text-[10px] shadow" title="Imprimir a 2ª via do termo, sem criar medida nova">🖨️ 2ª via</button>
+                      <button onclick="excluirMedidaDisciplinarPainel('${m.id}')" class="bg-red-800 hover:bg-red-700 text-white font-bold px-2 py-1 rounded text-[10px] shadow ml-1" title="Excluir esta medida (ex.: emitida em dobro)">🗑️ Excluir</button>
+                    </td>
                   </tr>`).join('')}
             </tbody>
           </table>
@@ -13241,6 +13246,42 @@ function renderPainelMedidasDisciplinares() {
       </div>
     </div>`;
   modal.classList.remove('hidden');
+}
+
+// 7.23.0: 2ª via do termo a partir da medida gravada. Antes, a única forma de
+// reimprimir era emitir de novo, o que criava outra medida (MD-0008 e
+// MD-0009 do mesmo colaborador em 05/12/2026).
+function reimprimirMedidaDisciplinar(id) {
+  const m = (db.data.medidas_disciplinares || []).find(x => x.id === id && !x.is_deleted);
+  if (!m) { showToast('Medida não encontrada.', 'error'); return; }
+  const alineasKeys = String(m.alineas_clt || '').split(',').map(s => s.trim()).filter(Boolean);
+  gerarPdfDisciplinarOficial({
+    tipo: m.tipo,
+    nome: m.colaborador_nome,
+    chapa: m.chapa,
+    cpf: m.cpf,
+    funcao: m.funcao,
+    secao: m.secao,
+    alineasKeys,
+    diasSuspensao: m.dias_suspensao || 1,
+    dataOc: m.data_ocorrencia,
+    gestor: m.gestor,
+    motivo: m.motivo,
+    segundaVia: true,
+    numeroMedida: m.numero_medida
+  });
+}
+
+function excluirMedidaDisciplinarPainel(id) {
+  const m = (db.data.medidas_disciplinares || []).find(x => x.id === id && !x.is_deleted);
+  if (!m) { showToast('Medida não encontrada.', 'error'); return; }
+  const tipoTxt = m.tipo === 'SUSPENSAO' ? 'Suspensão' : m.tipo === 'ADVERTENCIA' ? 'Advertência' : m.tipo;
+  const ok = confirm(`Excluir a medida ${m.numero_medida || ''} (${tipoTxt}) de ${m.colaborador_nome}, ocorrência de ${formatarData(m.data_ocorrencia)}?\n\nEla sai do painel e da contagem de reincidência. Use para medida emitida em dobro — se o colaborador assinou esta, exclua a outra.`);
+  if (!ok) return;
+  const res = db.excluirMedidaDisciplinar(id);
+  if (!res.success) { showToast(res.message, 'error'); return; }
+  showToast(`Medida ${m.numero_medida || ''} excluída.`, 'success');
+  renderPainelMedidasDisciplinares();
 }
 
 function gerarRelatorioMedidasDisciplinaresPdf() {
@@ -31272,7 +31313,7 @@ function gerarPdfDisciplinarOficial(dados) {
         </div>
         <div class="company-cnpj">
           CNPJ: 50.699.226/0001-09<br>
-          <span style="font-size:9px; font-weight:bold; color:#64748b;">Emissão: ${formatarData(new Date())}</span>
+          <span style="font-size:9px; font-weight:bold; color:#64748b;">Emissão: ${formatarData(new Date())}</span>${dados.segundaVia ? `<br><span style="font-size:9px; font-weight:900; color:#991b1b;">2ª VIA${dados.numeroMedida ? ` • ${dados.numeroMedida}` : ''}</span>` : ''}
         </div>
       </div>
 
