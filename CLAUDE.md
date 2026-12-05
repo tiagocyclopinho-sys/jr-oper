@@ -595,6 +595,11 @@ partir do branch `main` do GitHub.
   qual carga é de qual). Mudar placa/pessoa/dias: UPDATE em escala_viagens_fixas.
 - Nome do Fusion x cadastro (7.8.8): `escResolverPessoa` casa também mesmo 1º nome + partes de
   um contidas no outro (sem DE/DA/DOS), único candidato (Ademar e Nilmar em 26/11).
+- Limpar fechamento (7.24.0, 05/12): reimportar o Fusion só sobrescreve as linhas que casa.
+  `escLimparFechamento` (data aberta, com resumo e confirmação): linha da matriz zera carga/
+  peso/valor/entregas e solta a viagem; linha sem `matriz_id` sai da escala; viagem sem
+  hora de saída vai para `db.deleteViagem` (lógica); viagem que já saiu, e transbordo que leva
+  rota que já saiu, ficam intactos. Grava LIMPAR_FECHAMENTO em audit_logs.
 - SQL que mexe em escala_* (ou qualquer tabela com a guarda de carimbo):
   `atualizado_em = (now() AT TIME ZONE 'America/Sao_Paulo')`, NUNCA `now()`
   puro. O app grava hora de Brasília; um carimbo em UTC fica 3 h no futuro e
