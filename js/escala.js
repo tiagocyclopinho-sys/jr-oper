@@ -1573,6 +1573,80 @@ async function escAplicarFusion() {
 }
 window.escAplicarFusion = escAplicarFusion;
 
+// LIMPAR FECHAMENTO (7.24.0, 05/12). Reimportar o Fusion só sobrescreve as
+// linhas que casa: linha que não veio no arquivo novo, carga que mudou de rota e
+// linha nova de uma importação errada ficavam. Isto desfaz o fechamento da data
+// aberta para importar de novo:
+//   - linhas da matriz: carga, peso, valor e entregas em branco, sem viagem;
+//   - linhas fora da matriz (Fusion ou à mão): retiradas da escala;
+//   - viagens dessas linhas ainda sem hora de saída: excluídas do Controle de
+//     Viagens (exclusão lógica);
+//   - linha cuja viagem já saiu: fica como está (saída registrada manda).
+// Rotas, pessoas, placas, largada e trocas registradas não mudam.
+function escPlanoLimparFechamento() {
+  const st = window._escala;
+  const ls = st.linhas[st.data] || [];
+  const ficam = [], limpar = [], retirar = [], excluir = [];
+  const saiu = l => { const v = escViagemDaLinha(l); return !!(v && String(v.hora_saida || '').trim()); };
+  ls.forEach(l => {
+    const v = escViagemDaLinha(l);
+    if (v && String(v.hora_saida || '').trim()) { ficam.push({ l, v }); return; }
+    // Transbordo que leva rota que já saiu fica inteiro: ele é a ligação delas.
+    if (l.setor === 'TRANSBORDO' && escRotasDoTransbordo(l).some(saiu)) { ficam.push({ l, v: v || { carga: l.carga, rota: l.rota, hora_saida: 'rota que leva já saiu' } }); return; }
+    if (v) excluir.push({ l, v });
+    if (!l.matriz_id) { retirar.push(l); return; }
+    const temAlgo = String(l.carga || '').trim() || l.viagem_id
+      || [l.peso, l.valor, l.qt_entregas].some(x => x !== null && x !== undefined && x !== '');
+    if (temAlgo) limpar.push(l);
+  });
+  return { ficam, limpar, retirar, excluir };
+}
+
+async function escLimparFechamento() {
+  const st = window._escala;
+  const p = escPlanoLimparFechamento();
+  if (!p.limpar.length && !p.retirar.length) {
+    alert(p.ficam.length
+      ? `Nada para limpar em ${escDataBr(st.data)}: as viagens com carga já saíram e ficam como estão.`
+      : `O fechamento de ${escDataBr(st.data)} já está limpo.`);
+    return;
+  }
+  const lista = (arr, f) => arr.slice(0, 12).map(f).join('\n') + (arr.length > 12 ? `\n… e mais ${arr.length - 12}` : '');
+  const msg = `Limpar o fechamento de ${escDataBr(st.data)}?\n\n`
+    + (p.limpar.length ? `🧹 ${p.limpar.length} linha(s) da matriz ficam sem carga, peso, valor e entregas.\n` : '')
+    + (p.retirar.length ? `🗑 ${p.retirar.length} linha(s) fora da matriz saem da escala:\n${lista(p.retirar, l => '   • ' + l.rota + (l.carga ? ` (${l.carga})` : ''))}\n` : '')
+    + (p.excluir.length ? `🗑 ${p.excluir.length} viagem(ns) sem saída serão excluídas do Controle de Viagens:\n${lista(p.excluir, x => '   • ' + (x.v.carga || 'sem carga') + ' · ' + (x.v.rota || x.l.rota))}\n` : '')
+    + (p.ficam.length ? `\n✋ Ficam como estão (já saíram):\n${lista(p.ficam, x => '   • ' + (x.v.carga || '') + ' · ' + (x.v.rota || x.l.rota) + ' · saída ' + x.v.hora_saida)}\n` : '')
+    + `\nRotas, pessoas, placas e largada da escala não mudam. Depois, importe o Fusion de novo.`;
+  if (!confirm(msg)) return;
+
+  p.excluir.forEach(({ v }) => db.deleteViagem(v.id));
+  const agora = agoraIsoBrasilia();
+  p.limpar.forEach(l => {
+    l.carga = ''; l.peso = null; l.valor = null; l.qt_entregas = null; l.viagem_id = null;
+    escCarimbar(l, false);
+  });
+  const idsFora = new Set(p.retirar.map(l => String(l.id)));
+  p.retirar.forEach(l => { l.is_deleted = true; l.deleted_at = agora; l.deleted_by_nome = escUsuario(); escCarimbar(l, false); });
+  // Rota que apontava para um transbordo retirado fica sem transbordo.
+  const soltas = (st.linhas[st.data] || []).filter(l => !idsFora.has(String(l.id)) && l.transbordo_id && idsFora.has(String(l.transbordo_id)));
+  soltas.forEach(l => { l.transbordo_id = null; escCarimbar(l, false); });
+  st.linhas[st.data] = (st.linhas[st.data] || []).filter(l => !idsFora.has(String(l.id)));
+  if (typeof db.logAudit === 'function') {
+    db.logAudit({ acao: 'LIMPAR_FECHAMENTO', modulo: 'escala_linhas', registro_id: st.data,
+      diff: { linhas_limpas: p.limpar.map(l => l.id), linhas_retiradas: p.retirar.map(l => l.id), viagens_excluidas: p.excluir.map(x => x.v.id) } });
+  }
+  db.save();
+  if (window.cloudStore && window.cloudStore.isConfigured()) window.cloudStore.syncLocalToCloud().catch(() => {});
+  renderApp();
+  try { await escGravar('escala_linhas', escUnicas(p.limpar.concat(p.retirar, soltas))); } catch (e) { escFalha(e); return; }
+  renderApp();
+  alert(`✅ Fechamento de ${escDataBr(st.data)} limpo: ${p.limpar.length} linha(s) zerada(s), ${p.retirar.length} retirada(s), ${p.excluir.length} viagem(ns) excluída(s).`
+    + (p.ficam.length ? `\n\n✋ ${p.ficam.length} viagem(ns) que já saíram ficaram como estavam.` : '')
+    + `\n\nAgora é só usar "Importar Fusion" de novo.`);
+}
+window.escLimparFechamento = escLimparFechamento;
+
 // =============================================================================
 // TELA 3 — FECHAMENTO
 // =============================================================================
@@ -1588,7 +1662,8 @@ function escTelaFechamento() {
   const cab = escCabecalho('✅', 'Fechamento', 'Importe as roteirizações do Fusion (ou digite carga, peso, valor e entregas). Com a carga, a linha vira viagem no Controle de Viagens.',
     (linhas.length ? `<button onclick="escImportarFusion()" class="bg-sky-700 hover:bg-sky-600 text-white font-bold px-3 py-2 rounded-xl text-xs shadow">📥 Importar Fusion</button>` : '')
     + (linhas.length ? `<button onclick="escGerarImagem('fechamento')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs shadow">🖼️ Imagem do fechamento</button>` : '')
-    + (linhas.length ? `<button onclick="escViaPortaria()" title="Folha para a portaria com a previsão de largada de cada viagem, da mais cedo para a mais tarde. Não vai para o grupo." class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-xl text-xs shadow">🚧 Via da portaria</button>` : ''));
+    + (linhas.length ? `<button onclick="escViaPortaria()" title="Folha para a portaria com a previsão de largada de cada viagem, da mais cedo para a mais tarde. Não vai para o grupo." class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-xl text-xs shadow">🚧 Via da portaria</button>` : '')
+    + (linhas.length ? `<button onclick="escLimparFechamento()" title="Desfaz o fechamento desta data para importar o Fusion de novo: zera carga, peso, valor e entregas, retira as linhas fora da matriz e exclui as viagens que ainda não saíram. Mostra o resumo antes." class="bg-slate-800 hover:bg-slate-700 text-red-300 border border-red-900 font-bold px-3 py-2 rounded-xl text-xs">🧹 Limpar fechamento</button>` : ''));
   if (!st.matrizes || !st.linhas[st.data]) return cab + escSeletorData() + escCarregandoHtml();
   if (!linhas.length) {
     return `${cab}${escSeletorData()}
