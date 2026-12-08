@@ -59,6 +59,9 @@
   .oculto { display: none !important; }
   dialog { border: 0; border-radius: 12px; padding: 18px; width: min(420px, 92vw); }
   dialog::backdrop { background: rgba(0,0,0,.4); }
+  .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  @media (max-width: 520px) { .duas { grid-template-columns: 1fr; } }
+  .dica { color: var(--cinza); font-size: .85rem; margin-top: 6px; }
   .resumo { white-space: pre-wrap; background: #f7f8fa; border: 1px solid var(--borda); border-radius: 8px; padding: 10px; font-size: .88rem; }
 </style>
 </head>
@@ -256,7 +259,7 @@ async function carregarLista() {
     box.innerHTML = itens.map((s) => `
       <button type="button" class="linha${s.id === selecionado ? " ativa" : ""}" data-id="${s.id}">
         <div class="topo"><span>${esc(s.protocolo)}</span><span class="selo ${esc(s.status)}">${esc(NOMES_STATUS[s.status] || s.status)}</span></div>
-        <div>${esc(s.motorista_nome)} · NF ${esc(s.nota_fiscal)}</div>
+        <div>${esc(s.motorista_nome)} · NF ${esc(s.nota_fiscal)} · Carga ${esc(s.carga_numero || "—")}</div>
         <div class="sub">${esc(s.cliente_nome)} · ${esc(s.motivos_devolucao?.nome || s.motivo_codigo)} · ${fmt(s.criado_em)}${s.nf_duplicada_de ? " · ⚠ NF repetida" : ""}</div>
       </button>`).join("");
   } catch (err) {
@@ -273,15 +276,23 @@ $("lista").onclick = (e) => {
 // ---------------------------------------------------------------------------
 // Detalhe
 // ---------------------------------------------------------------------------
+const ACERTO = { abatimento: "Abatimento no boleto", pix: "JR paga a diferença no PIX" };
+const ehAudio = (a) => /^(voice|audio)$/.test(a.midia || "") || /^audio\//.test(a.mime || "");
+const ehFoto = (a) => (a.midia === "photo" || /^image\//.test(a.mime || "")) && !ehAudio(a);
+let atual = null;   // detalhe aberto (para Corrigir e Aprovar)
+
 function resumoTexto(s, itens) {
   const linhas = [
     `Solicitação ${s.protocolo}`,
     `Motorista: ${s.motorista_nome}${s.telefone_motorista ? " (" + s.telefone_motorista + ")" : ""}`,
     `NF: ${s.nota_fiscal}`,
+    `Carga: ${s.carga_numero || "-"}`,
     `Cliente: ${s.cliente_codigo ? s.cliente_codigo + " - " : ""}${s.cliente_nome}${s.cliente_cidade ? " (" + s.cliente_cidade + ")" : ""}`,
     `Motivo: ${s.motivos_devolucao?.nome || s.motivo_codigo}`,
     `Devolução: ${s.tipo_devolucao === "parcial" ? "Parcial" : "Total"}`,
   ];
+  if (s.cliente_emite_nfd != null) linhas.push(`Nota de devolução: ${s.cliente_emite_nfd ? "cliente emite" : "cliente NÃO emite"}`);
+  if (s.acerto) linhas.push(`Acerto: ${ACERTO[s.acerto] || s.acerto}`);
   if (itens.length) linhas.push("Itens:", ...itens.map((i) => " - " + i));
   if (s.observacoes) linhas.push(`Obs.: ${s.observacoes}`);
   return linhas.join("\n");
@@ -291,14 +302,16 @@ async function abrir(id) {
   const box = $("detalhe");
   box.innerHTML = '<div class="vazio">Carregando…</div>';
   try {
-    const { solicitacao: s, itens, anexos, historico, relato = [] } = await api("painel_detalhe", { params: { id } });
+    const det = await api("painel_detalhe", { params: { id } });
+    const { solicitacao: s, itens, anexos, historico, relato = [], carga_info: ci = null } = det;
+    atual = det;
+    const cargaHtml = !s.carga_numero ? '<span class="selo">não informada</span>'
+      : esc(s.carga_numero) + (ci ? ` · ${esc(ci.rota || "")} · ${esc(ci.placa || "")} · ${esc(ci.motorista || "")}` : ' <span class="selo">não achada na Largada</span>');
     const mapa = s.latitude != null
       ? `<a href="https://www.google.com/maps?q=${s.latitude},${s.longitude}" target="_blank" rel="noopener">Abrir no mapa</a>`
       : esc(s.localizacao_justificativa ? "Não enviada: " + s.localizacao_justificativa : "Não enviada");
     const canhoto = anexos.some((a) => a.tipo === "canhoto")
       ? "Enviado" : esc(s.canhoto_justificativa ? "Sem canhoto: " + s.canhoto_justificativa : "Não enviado");
-    const ehAudio = (a) => /^(voice|audio)$/.test(a.midia || "") || /^audio\//.test(a.mime || "");
-    const ehFoto = (a) => (a.midia === "photo" || /^image\//.test(a.mime || "")) && !ehAudio(a);
     const audios = anexos.filter((a) => a.url && ehAudio(a)).map((a) => `<audio controls preload="none" src="${esc(a.url)}" style="width:100%;margin:4px 0"></audio>`).join("");
     const outros = anexos.filter((a) => a.url && !ehAudio(a) && !ehFoto(a)).map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">Abrir arquivo</a>`).join(" · ");
     const semArquivo = anexos.filter((a) => !a.url).length;
@@ -309,7 +322,6 @@ async function abrir(id) {
 
     const pendente = ["aguardando_sac", "pendente_complemento"].includes(s.status);
     const peloWhats = s.origem === "whatsapp";
-    const podeDecidir = pendente && !peloWhats;
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:start;flex-wrap:wrap">
         <div><h2>${esc(s.protocolo)}</h2><div class="sub" style="color:var(--cinza)">Enviada em ${fmt(s.criado_em)}</div></div>
@@ -323,9 +335,12 @@ async function abrir(id) {
       <dl>
         <dt>Motorista</dt><dd>${esc(s.motorista_nome)}${s.telefone_motorista ? ` · <a href="https://wa.me/${esc(s.telefone_motorista.replace(/\D/g, "").replace(/^(?!55)/, "55"))}" target="_blank" rel="noopener">${esc(s.telefone_motorista)}</a>` : ""}</dd>
         <dt>Nota fiscal</dt><dd>${esc(s.nota_fiscal)}</dd>
+        <dt>Carga</dt><dd>${cargaHtml}</dd>
         <dt>Cliente</dt><dd>${s.cliente_codigo ? esc(s.cliente_codigo) + " · " : ""}${esc(s.cliente_nome)}${s.cliente_cidade ? " · " + esc(s.cliente_cidade) : ""}${!s.cliente_id ? " <span class='selo'>digitado</span>" : ""}</dd>
         <dt>Motivo</dt><dd>${esc(s.motivos_devolucao?.nome || s.motivo_codigo)}</dd>
         <dt>Devolução</dt><dd>${s.tipo_devolucao === "parcial" ? "Parcial" : "Total"}</dd>
+        <dt>Nota de devolução</dt><dd>${s.cliente_emite_nfd == null ? "<span class=\"selo\">não informado</span>" : s.cliente_emite_nfd ? "Cliente emite" : "Cliente <b>não</b> emite"}</dd>
+        <dt>Acerto</dt><dd>${s.acerto ? esc(ACERTO[s.acerto] || s.acerto) : "<span class=\"selo\">não informado</span>"}</dd>
         ${itens.length ? `<dt>Itens</dt><dd>${itens.map(esc).join("<br>")}</dd>` : ""}
         <dt>Canhoto</dt><dd>${canhoto}</dd>
         <dt>Localização</dt><dd>${mapa}</dd>
@@ -340,19 +355,19 @@ async function abrir(id) {
       <h3>Resumo para copiar</h3>
       <div class="resumo" id="resumo">${esc(resumo)}</div>
       <div class="acoes"><button type="button" class="btn" id="copiar">Copiar resumo</button></div>
-      ${podeDecidir ? `
+      ${pendente ? `
       <h3>Decisão</h3>
       <div class="acoes">
-        <button type="button" class="btn cheio" data-acao="abrir">Ocorrência aberta (informar DEV)</button>
-        ${s.status === "aguardando_sac"
+        <button type="button" class="btn cheio" id="aprovar">✅ Aprovar e abrir no JR-Oper</button>
+        <button type="button" class="btn" id="editar">✏️ Corrigir dados</button>
+        ${!peloWhats ? (s.status === "aguardando_sac"
           ? '<button type="button" class="btn" data-acao="complemento">Pedir complemento</button>'
-          : '<button type="button" class="btn" data-acao="complemento_recebido">Complemento recebido</button>'}
-        <button type="button" class="btn perigo" data-acao="reprovar">Reprovar</button>
-      </div>` : ""}
-      ${pendente && peloWhats ? `
-      <h3>Decisão</h3>
-      <div class="alerta">Veio pelo WhatsApp: responda <b>na conversa do motorista</b>, que o bot registra e avisa.<br>
-        <b>DEV 149</b> · ocorrência aberta &nbsp;|&nbsp; <b>#complemento</b> o que falta &nbsp;|&nbsp; <b>#reprovar</b> motivo</div>` : ""}
+          : '<button type="button" class="btn" data-acao="complemento_recebido">Complemento recebido</button>') : ""}
+        ${!peloWhats ? '<button type="button" class="btn perigo" data-acao="reprovar">Reprovar</button>' : ""}
+        <button type="button" class="btn" data-acao="vincular">Já registrei a DEV</button>
+      </div>
+      <div class="dica"><b>Aprovar</b> abre a Devolução SAC do JR-Oper já preenchida. Confira, coloque os valores e registre: a DEV volta sozinha para cá${peloWhats ? " e o motorista é avisado no WhatsApp" : ""}.</div>
+      ${peloWhats ? `<div class="alerta">Para pedir complemento ou reprovar, escreva <b>na conversa do motorista</b>: <b>#complemento</b> o que falta &nbsp;|&nbsp; <b>#reprovar</b> motivo</div>` : ""}` : ""}
       <h3>Histórico</h3>
       <ul class="hist">${historico.map((h) => `<li>${fmt(h.criado_em)} · ${esc(NOMES_STATUS[h.status_novo] || h.status_novo)} · ${esc(h.autor_nome || h.autor_tipo)}${h.comentario ? " · " + esc(h.comentario) : ""}</li>`).join("")}</ul>`;
 
@@ -361,6 +376,8 @@ async function abrir(id) {
       catch (_) { $("copiar").textContent = "Selecione o texto e copie"; }
     };
     box.querySelectorAll("[data-acao]").forEach((b) => b.onclick = () => decidir(s, b.dataset.acao));
+    if ($("aprovar")) $("aprovar").onclick = aprovar;
+    if ($("editar")) $("editar").onclick = editar;
   } catch (err) {
     box.innerHTML = `<div class="vazio erro">${esc(err.message)}</div>`;
   }
@@ -370,7 +387,7 @@ async function abrir(id) {
 // Decisao
 // ---------------------------------------------------------------------------
 const TEXTOS = {
-  abrir: ["Ocorrência aberta", "Número da DEV no Jr-Oper", "Ex.: DEV-2026-0149", "numero_devolucao"],
+  vincular: ["Já registrei a DEV", "Número da DEV no JR-Oper", "Ex.: DEV-2026-149", "numero_devolucao"],
   complemento: ["Pedir complemento", "O que está faltando? (avise o motorista pelo WhatsApp)", "", "comentario"],
   complemento_recebido: ["Complemento recebido", "O que o motorista mandou? (opcional)", "", "comentario"],
   reprovar: ["Reprovar solicitação", "Motivo da reprovação", "", "comentario"],
@@ -388,12 +405,118 @@ function decidir(s, acao) {
     const valor = $("dlgCampo").value.trim();
     $("dlgOk").disabled = true;
     try {
-      await api("painel_status", { corpo: { id: s.id, acao, [campo]: valor } });
+      if (acao === "vincular") {
+        const j = await api("painel_vincular_dev", { corpo: { id: s.id, numero_devolucao: valor } });
+        if (s.origem === "whatsapp" && !j.avisado) alert("DEV gravada. O motorista NÃO foi avisado pelo WhatsApp (sem conversa nas últimas 24 h): avise pela conversa.");
+      } else {
+        await api("painel_status", { corpo: { id: s.id, acao, [campo]: valor } });
+      }
       dlg.close();
       await abrir(s.id); carregarLista();
     } catch (err) { $("dlgErro").textContent = err.message; }
     finally { $("dlgOk").disabled = false; }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Corrigir dados (08/12): o atendente arruma no proprio painel
+// ---------------------------------------------------------------------------
+let motivosCache = null;
+async function editar() {
+  const { solicitacao: s, itens } = atual;
+  if (!motivosCache) motivosCache = (await api("painel_motivos")).itens;
+  const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? " selected" : ""}>${esc(t)}</option>`;
+  const rotuloCli = s.cliente_codigo ? `${s.cliente_codigo} - ${s.cliente_nome}` : (s.cliente_nome || "");
+  const box = $("detalhe");
+  box.innerHTML = `
+    <h2>Corrigir ${esc(s.protocolo)}</h2>
+    <form id="fEdit">
+      <div class="duas">
+        <div><label for="eCarga">Carga</label><input id="eCarga" inputmode="numeric" value="${esc(s.carga_numero || "")}"></div>
+        <div><label for="eNf">Nota fiscal</label><input id="eNf" inputmode="numeric" value="${esc(s.nota_fiscal || "")}"></div>
+      </div>
+      <label for="eCli">Cliente (código ou nome)</label>
+      <input id="eCli" list="eCliLista" autocomplete="off" value="${esc(rotuloCli)}">
+      <datalist id="eCliLista"></datalist>
+      <div class="dica" id="eCliInfo">${s.cliente_id ? "No cadastro." : "Digitado pelo motorista: escolha da lista para ligar ao cadastro."}</div>
+      <div class="duas">
+        <div><label for="eMot">Motivo</label><select id="eMot">${motivosCache.map((m) => opt(m.codigo, m.nome, m.codigo === s.motivo_codigo)).join("")}</select></div>
+        <div><label for="eTipo">Devolução</label><select id="eTipo">${opt("total", "Total (nota inteira)", s.tipo_devolucao !== "parcial")}${opt("parcial", "Parcial", s.tipo_devolucao === "parcial")}</select></div>
+        <div><label for="eNfd">Nota de devolução</label><select id="eNfd">${opt("", "Não informado", s.cliente_emite_nfd == null)}${opt("sim", "Cliente emite", s.cliente_emite_nfd === true)}${opt("nao", "Cliente não emite", s.cliente_emite_nfd === false)}</select></div>
+        <div><label for="eAcerto">Acerto</label><select id="eAcerto">${opt("", "Não informado", !s.acerto)}${opt("abatimento", ACERTO.abatimento, s.acerto === "abatimento")}${opt("pix", ACERTO.pix, s.acerto === "pix")}</select></div>
+      </div>
+      <label for="eItens">Itens (um por linha: código, produto e quantidade)</label>
+      <textarea id="eItens" rows="5">${esc(itens.join("\n"))}</textarea>
+      <label for="eObs">Observações</label>
+      <textarea id="eObs" rows="2">${esc(s.observacoes || "")}</textarea>
+      <div id="eErro" class="erro"></div>
+      <div class="acoes">
+        <button type="submit" class="btn cheio" id="eSalvar">Salvar correção</button>
+        <button type="button" class="btn" id="eCancelar">Cancelar</button>
+      </div>
+    </form>`;
+  let achados = [];
+  let clienteEscolhido = null;
+  let espera = null;
+  $("eCli").oninput = () => {
+    const q = $("eCli").value.trim();
+    clienteEscolhido = achados.find((c) => `${c.codigo_cliente} - ${c.razao_social}` === q) || null;
+    $("eCliInfo").textContent = clienteEscolhido ? `No cadastro${clienteEscolhido.cidade ? " · " + clienteEscolhido.cidade : ""}.` : "Escolha da lista para ligar ao cadastro.";
+    if (clienteEscolhido) return;
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      if (q.length < 2) return;
+      try {
+        achados = (await api("painel_clientes", { params: { q } })).itens;
+        $("eCliLista").innerHTML = achados.map((c) => `<option value="${esc(c.codigo_cliente + " - " + c.razao_social)}">${esc(c.cidade || "")}</option>`).join("");
+      } catch (_) { /* tenta na proxima tecla */ }
+    }, 300);
+  };
+  $("eCancelar").onclick = () => abrir(s.id);
+  $("fEdit").onsubmit = async (e) => {
+    e.preventDefault();
+    $("eErro").textContent = "";
+    const campos = {
+      carga_numero: $("eCarga").value, nota_fiscal: $("eNf").value, motivo_codigo: $("eMot").value,
+      tipo_devolucao: $("eTipo").value, cliente_emite_nfd: $("eNfd").value || null, acerto: $("eAcerto").value || null,
+      observacoes: $("eObs").value, itens: $("eItens").value.split("\n").map((x) => x.trim()).filter(Boolean),
+    };
+    const textoCli = $("eCli").value.trim();
+    if (clienteEscolhido) campos.cliente_id = clienteEscolhido.id;
+    else if (textoCli !== rotuloCli) campos.cliente_nome = textoCli;
+    $("eSalvar").disabled = true;
+    try {
+      const j = await api("painel_editar", { corpo: { id: s.id, campos } });
+      await abrir(s.id); carregarLista();
+      if (!j.mudou.length) alert("Nada mudou.");
+    } catch (err) { $("eErro").textContent = err.message; }
+    finally { if ($("eSalvar")) $("eSalvar").disabled = false; }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Aprovar (08/12): abre a Devolucao SAC do JR-Oper ja preenchida. O JR-Oper
+// le o pacote abaixo (mesmo site, localStorage), apaga e, ao registrar, chama
+// painel_vincular_dev com este token: a DEV volta para a solicitacao.
+// ---------------------------------------------------------------------------
+function aprovar() {
+  const { solicitacao: s, itens, anexos, relato = [] } = atual;
+  if (!s.carga_numero && !confirm("Esta solicitação está sem o número da carga. Abrir mesmo assim?")) return;
+  const dados = {
+    protocolo: s.protocolo, origem: s.origem, motorista_nome: s.motorista_nome,
+    carga_numero: s.carga_numero || "", nota_fiscal: s.nota_fiscal || "",
+    cliente_id: s.cliente_id, cliente_codigo: s.cliente_codigo, cliente_nome: s.cliente_nome,
+    motivo_nome: s.motivos_devolucao?.nome || s.motivo_codigo || "",
+    tipo_devolucao: s.tipo_devolucao, itens, cliente_emite_nfd: s.cliente_emite_nfd, acerto: s.acerto,
+    observacoes: s.observacoes || "", relato: relato.map((m) => m.texto).join(" "),
+    canhoto_justificativa: s.canhoto_justificativa || "",
+    mapa: s.latitude != null ? `https://www.google.com/maps?q=${s.latitude},${s.longitude}` : "",
+    fotos: anexos.filter((a) => a.url && ehFoto(a)).map((a) => a.url),
+  };
+  try {
+    localStorage.setItem("jr_prefill_devolucao_bot", JSON.stringify({ v: 1, criado_em: Date.now(), token, sol_id: s.id, dados }));
+  } catch (_) { alert("Não consegui passar os dados para o JR-Oper (memória do navegador cheia)."); return; }
+  window.open("/?origem=painel-sac", "jr-oper");
 }
 
 if (token) entrar();
