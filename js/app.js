@@ -4507,6 +4507,17 @@ function renderApp() {
       window._prefillDevolucaoReentrega = null;
     }
   }
+  // 7.25.0: "Aprovar" no painel do SAC (bot do WhatsApp) deixa um pacote no
+  // localStorage deste mesmo site e abre o JR-Oper. Ele e lido uma vez e vira
+  // a Devolucao SAC preenchida; sair da tela sem registrar desfaz o vinculo.
+  if (db.currentUser && activeTab !== 'login' && !window._prefillDevolucaoBot && consumirPacoteDevolucaoBot()) {
+    switchTab('sac_abertura');
+    return;
+  }
+  if (window._prefillDevolucaoBot) {
+    if (activeTab === 'sac_abertura') aplicarPrefillDevolucaoDoBot();
+    else window._prefillDevolucaoBot = null;
+  }
 
   if (window._isSwitchingMainTab) {
     window._isSwitchingMainTab = false;
@@ -10138,7 +10149,13 @@ async function _handleSacAberturaSubmitInterno(e) {
     window.cloudStore.syncLocalToCloud().catch(() => {});
   }
 
-  alert(`✅ Ocorrência registrada!\nProtocolo: ${dev.numero_protocolo}`);
+  let avisoBot = '';
+  const pacoteBot = window._prefillDevolucaoBot;
+  if (pacoteBot) {
+    window._prefillDevolucaoBot = null;
+    avisoBot = await _vincularDevAoBot(pacoteBot, dev);
+  }
+  alert(`✅ Ocorrência registrada!\nProtocolo: ${dev.numero_protocolo}` + avisoBot);
   switchTab('dashboard');
 }
 
@@ -17115,6 +17132,201 @@ function aplicarPrefillDevolucaoDeReentrega() {
       aviso.insertBefore(banner, aviso.firstChild);
     }
   }, 60);
+}
+
+// --- Devolução vinda do bot do WhatsApp (7.25.0, 08/12/2026) ----------------
+// O painel do SAC (bot-devolucoes/painel-sac, mesmo site) grava o pacote
+// 'jr_prefill_devolucao_bot' = { criado_em, token, sol_id, dados } e abre o
+// JR-Oper. Aqui ele e lido UMA vez (sai do localStorage na hora: o token da
+// sessao do painel nao fica guardado) e mantido em memoria ate registrar ou
+// sair da tela. Como na reentrega, o preenchimento e reaplicado a cada render.
+const CHAVE_PACOTE_BOT = 'jr_prefill_devolucao_bot';
+const PACOTE_BOT_VALIDADE_MS = 2 * 3600e3;
+
+function consumirPacoteDevolucaoBot() {
+  let bruto = null;
+  try { bruto = localStorage.getItem(CHAVE_PACOTE_BOT); } catch (_) { return false; }
+  if (!bruto) return false;
+  try { localStorage.removeItem(CHAVE_PACOTE_BOT); } catch (_) {}
+  let pkg;
+  try { pkg = JSON.parse(bruto); } catch (_) { return false; }
+  if (!pkg || !pkg.dados || !pkg.sol_id || Date.now() - (pkg.criado_em || 0) > PACOTE_BOT_VALIDADE_MS) return false;
+  if (window._prefillDevolucaoReentrega) return false;
+  pkg.fotosData = null;
+  window._prefillDevolucaoBot = pkg;
+  _baixarFotosDoBot(pkg);
+  return true;
+}
+
+// As fotos vêm por link temporário do Storage do bot. Viram dataURL pelo
+// mesmo comprimirImagem() do upload manual e seguem o caminho normal da fila.
+async function _baixarFotosDoBot(pkg) {
+  const urls = (pkg.dados.fotos || []).slice(0, 10);
+  const lista = [];
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      lista.push(await comprimirImagem(new File([blob], 'whatsapp.jpg', { type: blob.type || 'image/jpeg' })));
+    } catch (e) { console.warn('[Bot] foto não baixada:', e.message); }
+  }
+  pkg.fotosData = lista;
+  pkg.fotosFalharam = urls.length - lista.length;
+  if (window._prefillDevolucaoBot === pkg && activeTab === 'sac_abertura') aplicarPrefillDevolucaoDoBot();
+}
+
+// "1234 FRANGO INTEIRO 12 CX" -> produto do cadastro (pelo código, ou pela
+// descrição exata/única) e quantidade. Sem produto achado, fica o texto do
+// motorista (o mesmo que digitar um produto fora da lista) e a linha é
+// marcada para o atendente conferir.
+function _itemDoBot(txt, motivo) {
+  const t = String(txt || '').toUpperCase().trim();
+  const produtos = ((db.getProdutos ? db.getProdutos() : []) || db.data.produtos || []);
+  let resto = t, prod = null;
+  const mCod = t.match(/^(\d{2,7})\b\s*-?\s*/);
+  if (mCod) {
+    prod = produtos.find(p => String(p.codigo_produto).trim() === mCod[1]) || null;
+    if (prod) resto = t.slice(mCod[0].length);
+  }
+  const mQtd = resto.match(/(\d+(?:[.,]\d+)?)\s*(CX|CAIXAS?|UN|UND|UNID|UNIDADES?|KG|PCT|PACOTES?|FD|FARDOS?|SC|SACOS?|BD|BANDEJAS?|PC|PECAS?|PÇ)?\.?\s*$/);
+  const qtd = mQtd ? (parseFloat(mQtd[1].replace(',', '.')) || 1) : 1;
+  if (!prod) {
+    const desc = normalizeStr(mQtd ? resto.slice(0, mQtd.index) : resto);
+    if (desc.length >= 4) {
+      prod = produtos.find(p => normalizeStr(p.descricao) === desc) || null;
+      if (!prod) {
+        const contem = produtos.filter(p => normalizeStr(p.descricao).includes(desc));
+        if (contem.length === 1) prod = contem[0];
+      }
+    }
+  }
+  return {
+    achado: !!prod,
+    produto_busca: prod ? `${prod.codigo_produto} - ${prod.descricao}` : t,
+    produto_id: prod ? (prod.id || prod.codigo_produto) : t,
+    quantidade: qtd,
+    valor_unitario: prod ? (prod.valor_unitario_padrao || 0) : 0,
+    motivo_item: motivo
+  };
+}
+
+function aplicarPrefillDevolucaoDoBot() {
+  const pkg = window._prefillDevolucaoBot;
+  if (!pkg) return;
+  const d = pkg.dados || {};
+  setTimeout(() => {
+    const el = id => document.getElementById(id);
+    if (!el('sac-carga-numero') || window._prefillDevolucaoBot !== pkg) return;
+    const vazio = id => el(id) && !String(el(id).value || '').trim();
+    if (d.carga_numero && vazio('sac-carga-numero')) {
+      el('sac-carga-numero').value = d.carga_numero;
+      onSacCargaSelect(d.carga_numero);
+    }
+    if (d.nota_fiscal && vazio('sac-nf')) el('sac-nf').value = d.nota_fiscal;
+    if (d.cliente_nome && vazio('sac-cliente-id') && vazio('sac-cliente-busca')) {
+      if (d.cliente_id) selecionarCliente(d.cliente_id, d.cliente_nome, d.cliente_codigo || d.cliente_id);
+      else el('sac-cliente-busca').value = d.cliente_nome;
+    }
+    const mot = el('sac-motivo-reclamado');
+    if (mot && d.motivo_nome && !mot.value) {
+      let o = Array.from(mot.options).find(x => x.value && normalizeStr(x.value) === normalizeStr(d.motivo_nome));
+      if (!o) { o = new Option(d.motivo_nome, d.motivo_nome); mot.add(o); }
+      mot.value = o.value;
+    }
+    if (d.cliente_emite_nfd === true || d.cliente_emite_nfd === false) {
+      const radio = document.querySelector('input[name="sac-emite-nf"][value="' + (d.cliente_emite_nfd ? 'sim' : 'nao') + '"]');
+      if (radio) radio.checked = true;
+    }
+    if (d.acerto && el('sac-forma-acerto')) el('sac-forma-acerto').value = d.acerto === 'pix' ? 'JR_PAGA_DIFERENCA' : 'ABATIMENTO';
+
+    // Itens: só numa tabela ainda vazia (o render novo traz a tabela vazia)
+    const tbody = el('items-tbody');
+    let semProduto = 0;
+    if (tbody && !tbody.children.length && Array.isArray(d.itens) && d.itens.length) {
+      d.itens.forEach(txt => {
+        const it = _itemDoBot(txt, mot ? mot.value : '');
+        if (!it.achado) semProduto++;
+        addItemRow(it);
+        if (!it.achado && tbody.lastElementChild) {
+          const inp = tbody.lastElementChild.querySelector('.item-prod-busca');
+          if (inp) { inp.classList.add('border-amber-500'); inp.title = 'Produto não achado no cadastro: confira (veio do WhatsApp)'; }
+        }
+      });
+      calcTotalValores();
+    }
+
+    if (vazio('sac-detalhamento')) {
+      const partes = [`ORIGEM: WHATSAPP ${d.protocolo || ''} (MOTORISTA ${d.motorista_nome || ''})`];
+      if (d.relato) partes.push('RELATO: ' + d.relato);
+      if (d.observacoes) partes.push('OBS.: ' + d.observacoes);
+      if (d.canhoto_justificativa) partes.push('SEM CANHOTO: ' + d.canhoto_justificativa);
+      if (d.tipo_devolucao) partes.push('DEVOLUÇÃO ' + (d.tipo_devolucao === 'parcial' ? 'PARCIAL' : 'TOTAL'));
+      el('sac-detalhamento').value = partes.join('. ').toUpperCase() + (d.mapa ? '. LOCALIZAÇÃO: ' + d.mapa : '');
+    }
+
+    // Fotos do WhatsApp (renderSacAberturaView zera a lista a cada render)
+    const galeria = el('foto-preview-container');
+    if (pkg.fotosData && pkg.fotosData.length && typeof uploadedFotosBase64 !== 'undefined') {
+      uploadedFotosBase64 = pkg.fotosData.slice();
+      if (galeria) {
+        galeria.innerHTML = '<div class="font-bold text-slate-400 text-[10px] w-full mb-1">Fotos do WhatsApp (' + pkg.fotosData.length + '):</div>'
+          + '<div class="flex gap-2 flex-wrap">' + pkg.fotosData.map(f => '<img src="' + f + '" class="w-20 h-20 object-cover rounded-lg border border-slate-700 shadow">').join('') + '</div>';
+        galeria.classList.remove('hidden');
+      }
+    } else if (!pkg.fotosData && (d.fotos || []).length && galeria) {
+      galeria.innerHTML = '<div class="text-[10px] text-slate-400">Baixando ' + d.fotos.length + ' foto(s) do WhatsApp...</div>';
+      galeria.classList.remove('hidden');
+    }
+
+    const main = el('main-content');
+    const antigo = el('banner-origem-bot');
+    if (antigo) antigo.remove();
+    if (main) {
+      const avisos = [];
+      if (!d.carga_numero) avisos.push('sem número da carga');
+      if (d.tipo_devolucao !== 'parcial') avisos.push('devolução TOTAL: liste os produtos da nota');
+      if (semProduto) avisos.push(semProduto + ' item(ns) sem produto no cadastro (borda amarela)');
+      if (pkg.fotosFalharam) avisos.push(pkg.fotosFalharam + ' foto(s) não baixada(s): veja no painel');
+      const banner = document.createElement('div');
+      banner.id = 'banner-origem-bot';
+      banner.className = 'bg-emerald-950/60 border border-emerald-600 rounded-xl p-3 text-xs text-emerald-200 font-semibold mb-4';
+      banner.innerHTML = `📱 Devolução vinda do WhatsApp: <strong>${escapeHtmlBot(d.protocolo || '')}</strong> · motorista ${escapeHtmlBot(d.motorista_nome || '')}. Confira os dados, coloque os <strong>valores</strong> e registre: a DEV volta sozinha para o painel do SAC.`
+        + (avisos.length ? '<div class="text-amber-300 mt-1">⚠️ ' + avisos.map(escapeHtmlBot).join(' · ') + '</div>' : '');
+      main.insertBefore(banner, main.firstChild);
+    }
+  }, 60);
+}
+
+function escapeHtmlBot(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Registrada a devolução: liga a DEV à solicitação no painel (que avisa o
+// motorista no WhatsApp). Falhar aqui NÃO desfaz a devolução: o aviso diz
+// como ligar à mão ("Já registrei a DEV" no painel).
+async function _vincularDevAoBot(pkg, dev) {
+  const base = (window.JR_CONFIG && window.JR_CONFIG.supabase && window.JR_CONFIG.supabase.url) || '';
+  try {
+    const ctl = new AbortController();
+    const tempo = setTimeout(() => ctl.abort(), 12000);
+    const resp = await fetch(base + '/functions/v1/painel-devolucoes?acao=painel_vincular_dev', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-sessao-sac': pkg.token || '' },
+      body: JSON.stringify({ id: pkg.sol_id, numero_devolucao: dev.numero_protocolo, ocorrencia_id: String(dev.id) }),
+      signal: ctl.signal
+    });
+    clearTimeout(tempo);
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok || !j.ok) throw new Error(j.erro || ('HTTP ' + resp.status));
+    const prot = pkg.dados.protocolo || '';
+    if (pkg.dados.origem !== 'whatsapp') return '\n\n📱 Solicitação ' + prot + ' aprovada no painel do SAC.';
+    return '\n\n📱 Solicitação ' + prot + ' aprovada no painel do SAC.'
+      + (j.avisado ? '\nO motorista foi avisado no WhatsApp.' : '\n⚠️ O motorista NÃO foi avisado (sem conversa nas últimas 24 h): avise pela conversa.');
+  } catch (e) {
+    return '\n\n⚠️ A devolução foi registrada, mas não consegui ligar a ' + dev.numero_protocolo + ' à solicitação '
+      + (pkg.dados.protocolo || '') + ' (' + e.message + ').\nNo painel do SAC, use "Já registrei a DEV".';
+  }
 }
 
 // --- Linha do tempo da custódia ---------------------------------------------
