@@ -4518,6 +4518,12 @@ function renderApp() {
     if (activeTab === 'sac_abertura') aplicarPrefillDevolucaoDoBot();
     else window._prefillDevolucaoBot = null;
   }
+  // 7.26.0: devolução preenchida pela NF anexada (mesma regra: reaplica a cada
+  // render da tela e morre se sair dela sem registrar).
+  if (window._prefillDevolucaoNF) {
+    if (activeTab === 'sac_abertura') aplicarPrefillDevolucaoNF();
+    else window._prefillDevolucaoNF = null;
+  }
 
   if (window._isSwitchingMainTab) {
     window._isSwitchingMainTab = false;
@@ -7914,6 +7920,19 @@ function renderSacAberturaView() {
 
       <form onsubmit="handleSacAberturaSubmit(event)" class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl space-y-6">
 
+        <!-- 7.26.0: ANEXAR NF E PREENCHER (leitura da DANFE com IA) -->
+        <div class="bg-sky-950/40 border border-sky-700/60 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div class="flex-1">
+            <div class="text-sm font-black text-sky-300 flex items-center gap-2"><span>📄</span> Anexar NF e preencher</div>
+            <div class="text-[11px] text-slate-400">PDF da DANFE ou foto da nota. Cliente, carga, NF e itens (com quantidade e valor) já vêm preenchidos; você confere e registra.</div>
+            <div id="sac-nf-auto-status" class="hidden text-[11px] font-semibold mt-1"></div>
+          </div>
+          <label id="sac-nf-auto-btn" class="cursor-pointer bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold px-4 py-2 rounded-lg text-center whitespace-nowrap">
+            Anexar NF
+            <input type="file" id="sac-nf-auto" accept="application/pdf,image/*" class="hidden" onchange="lerNfComIA(this)">
+          </label>
+        </div>
+
         <!-- SEÇÃO 1: CABEÇALHO -->
         <div class="space-y-3">
           <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider border-b border-slate-800 pb-2">1. Carga</h3>
@@ -10149,6 +10168,7 @@ async function _handleSacAberturaSubmitInterno(e) {
     window.cloudStore.syncLocalToCloud().catch(() => {});
   }
 
+  window._prefillDevolucaoNF = null;
   let avisoBot = '';
   const pacoteBot = window._prefillDevolucaoBot;
   if (pacoteBot) {
@@ -17300,6 +17320,364 @@ function aplicarPrefillDevolucaoDoBot() {
 
 function escapeHtmlBot(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// --- Anexar NF e preencher (7.26.0, 08/12/2026) -----------------------------
+// Pedido do Tiago: na abertura, anexar o PDF (ou a foto) da DANFE e a devolução
+// já vir preenchida, esperando o Registrar. O que mais pesa é nota com muitos
+// itens: digitar um por um gera erro. A Edge Function ler-nf manda o arquivo
+// para a IA (Sonnet 5.5, a mesma chave do bot) e devolve cabeçalho, itens e o
+// que estiver escrito à mão ("Faltou" etc.). Antes de preencher, o atendente
+// marca na conferência QUAIS itens e QUANTO voltou.
+const NF_IA_MAX_BYTES = 9 * 1024 * 1024;
+
+function _statusNfIA(html, cor) {
+  const st = document.getElementById('sac-nf-auto-status');
+  if (!st) return;
+  st.className = 'text-[11px] font-semibold mt-1 ' + (cor || 'text-sky-300');
+  st.innerHTML = html;
+  st.classList.toggle('hidden', !html);
+}
+
+function _lerArquivoComoDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(new Error('não consegui ler o arquivo'));
+    fr.readAsDataURL(file);
+  });
+}
+
+// Dígito verificador da chave de acesso (módulo 11, pesos 2 a 9).
+function chaveNfeConfere(chave) {
+  const c = String(chave || '').replace(/\D/g, '');
+  if (c.length !== 44) return false;
+  let soma = 0, peso = 2;
+  for (let i = 42; i >= 0; i--) { soma += Number(c[i]) * peso; peso = peso === 9 ? 2 : peso + 1; }
+  const resto = soma % 11;
+  const dv = resto < 2 ? 0 : 11 - resto;
+  return dv === Number(c[43]);
+}
+
+async function lerNfComIA(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (inputEl) inputEl.value = '';   // deixa anexar o mesmo arquivo de novo
+  if (!file) return;
+  const ehPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const ehImg = /^image\//.test(file.type);
+  if (!ehPdf && !ehImg) { showToast('Anexe o PDF da NF ou uma foto dela.', 'error'); return; }
+  if (window._lendoNfIA) return;
+  window._lendoNfIA = true;
+  const btn = document.getElementById('sac-nf-auto-btn');
+  if (btn) btn.classList.add('opacity-50', 'pointer-events-none');
+  _statusNfIA('⏳ Lendo a NF... (10 a 30 segundos; notas com muitos itens demoram mais)');
+  try {
+    let dataUrl, tipo;
+    if (ehPdf) {
+      if (file.size > NF_IA_MAX_BYTES) throw new Error('o PDF tem mais de 9 MB');
+      dataUrl = await _lerArquivoComoDataUrl(file);
+      tipo = 'application/pdf';
+    } else {
+      // Foto: reduz para 2000 px (letra miúda da DANFE ainda legível) e JPEG.
+      dataUrl = await comprimirImagem(file, 2000, 0.85);
+      tipo = 'image/jpeg';
+    }
+    const cfg = (window.JR_CONFIG && window.JR_CONFIG.supabase) || {};
+    if (!cfg.url) throw new Error('sem conexão configurada com a nuvem');
+    if (!navigator.onLine) throw new Error('sem internet');
+    const motivos = ((db.data && db.data.motivos_devolucao && db.data.motivos_devolucao.length) ? db.data.motivos_devolucao : (INITIAL_DATA.motivos_devolucao || []));
+    const ctl = new AbortController();
+    const tempo = setTimeout(() => ctl.abort(), 120000);
+    let resp;
+    try {
+      resp = await fetch(cfg.url + '/functions/v1/ler-nf', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', apikey: cfg.anonKey || '' },
+        body: JSON.stringify({
+          arquivo: String(dataUrl).replace(/^data:[^,]*,/, ''),
+          tipo,
+          usuario: (db.currentUser && db.currentUser.nome) || '',
+          motivos
+        }),
+        signal: ctl.signal
+      });
+    } finally { clearTimeout(tempo); }
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok || !j.ok) throw new Error(j.erro || ('HTTP ' + resp.status));
+    const d = j.dados || {};
+    if (!Array.isArray(d.itens) || !d.itens.length) throw new Error(d.legivel === false ? 'o arquivo não parece uma DANFE legível' : 'nenhum item encontrado na nota');
+    _statusNfIA('');
+    abrirConferenciaNF(d, { dataUrl, tipo, nome: file.name });
+  } catch (e) {
+    const msg = e.name === 'AbortError' ? 'a leitura passou de 2 minutos' : e.message;
+    _statusNfIA('⚠️ ' + escapeHtmlBot(msg.replace(/^Não consegui ler a NF: /, '')) + '. Tente outra foto (reta, com boa luz) ou preencha à mão.', 'text-amber-300');
+  } finally {
+    window._lendoNfIA = false;
+    if (btn) btn.classList.remove('opacity-50', 'pointer-events-none');
+  }
+}
+
+// Conferência antes de preencher: quais itens voltaram e quanto.
+function abrirConferenciaNF(d, arquivo) {
+  const c = document.getElementById('modal-container');
+  if (!c) return;
+  window._conferenciaNF = { d, arquivo };
+  const esc = escapeHtmlBot;
+  const num = v => Number(v || 0);
+  const moeda = v => num(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const algumAnotado = d.itens.some(i => i.anotado);
+  // Marcados de saída: devolução total ou nada anotado = todos; parcial = os anotados.
+  const marcado = it => d.devolucao_indicada === 'parcial' && algumAnotado ? !!it.anotado : true;
+  const qtdInicial = it => (num(it.quantidade_anotada) > 0 && num(it.quantidade_anotada) <= num(it.quantidade)) ? num(it.quantidade_anotada) : num(it.quantidade);
+  const motivos = ((db.data && db.data.motivos_devolucao && db.data.motivos_devolucao.length) ? db.data.motivos_devolucao : (INITIAL_DATA.motivos_devolucao || []));
+  const somaItens = d.itens.reduce((s, it) => s + num(it.valor_total), 0);
+
+  const avisos = [];
+  if (d.legivel === false) avisos.push('A leitura não ficou confiável: confira item por item.');
+  if (d.chave_acesso && !chaveNfeConfere(d.chave_acesso)) avisos.push('A chave de acesso lida não confere (dígito verificador): confira o número da NF.');
+  if (d.avisos) avisos.push(d.avisos);
+
+  const linhas = d.itens.map((it, i) => `
+    <tr class="border-t border-slate-800 ${it.anotado ? 'bg-amber-950/20' : ''}">
+      <td class="p-1.5 text-center"><input type="checkbox" class="nfc-chk" data-i="${i}" ${marcado(it) ? 'checked' : ''} onchange="_totalConferenciaNF()"></td>
+      <td class="p-1.5 text-slate-400">${esc(it.codigo)}</td>
+      <td class="p-1.5 text-white">${esc(it.descricao)}${it.anotado ? ' <span class="text-amber-300" title="Tem anotação à mão sobre este item">✍️</span>' : ''}</td>
+      <td class="p-1.5 text-right text-slate-400 whitespace-nowrap">${esc(num(it.quantidade).toLocaleString('pt-BR'))} ${esc(it.unidade)}${it.embalagem ? '<div class="text-[10px]">' + esc(it.embalagem) + '</div>' : ''}</td>
+      <td class="p-1.5"><input type="number" class="nfc-qtd w-20 bg-slate-800 border border-slate-700 text-white rounded p-1 text-xs text-right" data-i="${i}" min="0" max="${num(it.quantidade)}" step="any" value="${qtdInicial(it)}" oninput="_totalConferenciaNF()"></td>
+      <td class="p-1.5 text-right text-emerald-300 whitespace-nowrap">${moeda(it.valor_unitario)}</td>
+    </tr>`).join('');
+
+  c.innerHTML = `
+    <div class="bg-slate-900 border border-sky-700/70 rounded-xl p-5 max-w-3xl w-full shadow-2xl text-white space-y-3 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+        <h3 class="text-sm font-black text-sky-300 uppercase flex items-center gap-2"><span>📄</span> NF ${esc(d.nota_fiscal || '?')}: o que voltou?</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white font-bold text-base p-1">✕</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+        <div><span class="text-slate-400">Cliente:</span> <strong>${esc(d.cliente_codigo ? d.cliente_codigo + ' - ' : '')}${esc(d.cliente_nome)}</strong></div>
+        <div><span class="text-slate-400">Cidade:</span> ${esc(d.cliente_cidade)}</div>
+        <div><span class="text-slate-400">Carga:</span> <strong class="text-emerald-300">${esc(d.carga_numero || '—')}</strong>${d.placa ? ' · ' + esc(d.placa) : ''}</div>
+        <div><span class="text-slate-400">Emissão:</span> ${esc(d.data_emissao)} · <span class="text-slate-400">Total da nota:</span> ${moeda(d.valor_total_nota)}</div>
+        ${d.rca ? `<div class="sm:col-span-2"><span class="text-slate-400">RCA:</span> ${esc(d.rca)}</div>` : ''}
+        ${d.anotacoes_manuscritas ? `<div class="sm:col-span-2 text-amber-300">✍️ Escrito à mão: <strong>${esc(d.anotacoes_manuscritas)}</strong></div>` : ''}
+      </div>
+      ${avisos.length ? `<div class="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg p-2">⚠️ ${avisos.map(esc).join('<br>⚠️ ')}</div>` : ''}
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="text-slate-400">Leitura indica devolução <strong class="text-white">${d.devolucao_indicada === 'total' ? 'TOTAL' : d.devolucao_indicada === 'parcial' ? 'PARCIAL' : 'não informada'}</strong>.</span>
+        <button type="button" onclick="_marcarConferenciaNF(true)" class="bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded font-bold">Marcar todos</button>
+        <button type="button" onclick="_marcarConferenciaNF(false)" class="bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded font-bold">Desmarcar todos</button>
+      </div>
+      <div class="overflow-x-auto border border-slate-800 rounded-lg">
+        <table class="w-full text-xs">
+          <thead class="bg-slate-950 text-slate-400 uppercase text-[10px]">
+            <tr><th class="p-1.5 w-8">✓</th><th class="p-1.5 text-left">Cód.</th><th class="p-1.5 text-left">Produto</th><th class="p-1.5 text-right">Na nota</th><th class="p-1.5 text-left">Voltou</th><th class="p-1.5 text-right">Vlr unit</th></tr>
+          </thead>
+          <tbody>${linhas}</tbody>
+        </table>
+      </div>
+      <div class="text-[10px] text-slate-500">${d.itens.length} item(ns) lido(s), somando ${moeda(somaItens)} em produtos.</div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+        <div>
+          <label class="block text-[10px] text-slate-400 font-bold uppercase mb-1">Motivo (devolução e itens)</label>
+          <select id="nfc-motivo" class="w-full bg-slate-800 border border-slate-700 text-white rounded p-2 text-xs">
+            <option value="">-- Escolher depois --</option>
+            ${motivos.map(m => `<option value="${esc(m)}" ${m === d.motivo_sugerido ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="text-right text-xs">
+          <div class="text-slate-400"><span id="nfc-qtd-itens">0</span> item(ns) marcado(s)</div>
+          <div class="text-lg font-black text-emerald-400" id="nfc-total">R$ 0,00</div>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="closeModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold px-4 py-2 rounded text-xs">Cancelar</button>
+        <button type="button" onclick="confirmarConferenciaNF()" class="bg-sky-700 hover:bg-sky-600 text-white font-bold px-4 py-2 rounded text-xs">Preencher devolução</button>
+      </div>
+    </div>`;
+  c.classList.remove('hidden');
+  _totalConferenciaNF();
+}
+
+function _marcarConferenciaNF(v) {
+  document.querySelectorAll('.nfc-chk').forEach(ch => { ch.checked = v; });
+  _totalConferenciaNF();
+}
+
+function _totalConferenciaNF() {
+  const conf = window._conferenciaNF;
+  if (!conf) return;
+  let total = 0, n = 0;
+  document.querySelectorAll('.nfc-chk').forEach(ch => {
+    if (!ch.checked) return;
+    const i = Number(ch.dataset.i);
+    const q = parseFloat(String(document.querySelector('.nfc-qtd[data-i="' + i + '"]')?.value || '0').replace(',', '.')) || 0;
+    total += q * Number(conf.d.itens[i].valor_unitario || 0);
+    n++;
+  });
+  const t = document.getElementById('nfc-total');
+  if (t) t.textContent = total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const q = document.getElementById('nfc-qtd-itens');
+  if (q) q.textContent = n;
+}
+
+function confirmarConferenciaNF() {
+  const conf = window._conferenciaNF;
+  if (!conf) return;
+  const sel = [];
+  let qtdInvalida = false;
+  document.querySelectorAll('.nfc-chk').forEach(ch => {
+    if (!ch.checked) return;
+    const i = Number(ch.dataset.i);
+    const it = conf.d.itens[i];
+    const q = parseFloat(String(document.querySelector('.nfc-qtd[data-i="' + i + '"]')?.value || '0').replace(',', '.')) || 0;
+    if (q <= 0 || q > Number(it.quantidade || 0)) qtdInvalida = true;
+    sel.push(Object.assign({}, it, { qtd_devolvida: q }));
+  });
+  if (!sel.length) { showToast('Marque pelo menos um item que voltou.', 'error'); return; }
+  if (qtdInvalida) { showToast('Quantidade que voltou tem de ser maior que zero e no máximo a da nota.', 'error'); return; }
+  window._prefillDevolucaoNF = {
+    d: conf.d,
+    itens: sel,
+    motivo: document.getElementById('nfc-motivo')?.value || '',
+    arquivo: conf.arquivo,
+    aplicado: false
+  };
+  window._conferenciaNF = null;
+  closeModal();
+  aplicarPrefillDevolucaoNF();
+}
+
+function aplicarPrefillDevolucaoNF() {
+  const pkg = window._prefillDevolucaoNF;
+  if (!pkg) return;
+  setTimeout(() => {
+    const el = id => document.getElementById(id);
+    if (!el('sac-carga-numero') || window._prefillDevolucaoNF !== pkg) return;
+    const d = pkg.d;
+    // 1ª vez: a NF manda (o atendente acabou de anexar). Depois de um render
+    // novo, só preenche o que voltou vazio.
+    const forcar = !pkg.aplicado;
+    const pode = id => el(id) && (forcar || !String(el(id).value || '').trim());
+    const avisos = [];
+
+    const carga = String(d.carga_numero || '').replace(/\D/g, '');
+    if (carga && pode('sac-carga-numero')) {
+      el('sac-carga-numero').value = carga;
+      onSacCargaSelect(carga);
+    }
+    if (!carga) avisos.push('a NF não traz o carregamento: informe a carga');
+    // Carga fora da Largada: o veículo sai pela placa impressa na NF.
+    const veic = el('sac-veiculo-id');
+    const placaNf = String(d.placa || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (veic && !veic.value && placaNf) {
+      const o = Array.from(veic.options).find(x => String(x.dataset.placa || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === placaNf);
+      if (o) veic.value = o.value;
+    }
+    if (d.nota_fiscal && pode('sac-nf')) el('sac-nf').value = String(d.nota_fiscal);
+
+    // Cliente pelo código do WinThor (dados adicionais da NF)
+    if (forcar || !String(el('sac-cliente-id')?.value || '').trim()) {
+      const cod = String(d.cliente_codigo || '').replace(/\D/g, '').replace(/^0+/, '');
+      const cli = cod ? (db.data.clientes || []).find(c => String(c.codigo || c.codigo_cliente || c.id || '').replace(/^CLI-/i, '').replace(/^0+/, '') === cod) : null;
+      if (cli) selecionarCliente(cli.id, cli.nome || cli.razao_social, cli.codigo || cli.codigo_cliente || cli.id);
+      else {
+        if (el('sac-cliente-busca')) el('sac-cliente-busca').value = (cod ? cod + ' - ' : '') + String(d.cliente_nome || '').toUpperCase();
+        avisos.push('cliente ' + (cod || d.cliente_nome || '') + ' não está no cadastro: selecione na busca');
+      }
+    }
+
+    const mot = el('sac-motivo-reclamado');
+    if (mot && pkg.motivo && (forcar || !mot.value)) {
+      let o = Array.from(mot.options).find(x => x.value === pkg.motivo);
+      if (!o) { o = new Option(pkg.motivo, pkg.motivo); mot.add(o); }
+      mot.value = o.value;
+    }
+
+    // Itens: troca a tabela na 1ª vez; depois, só numa tabela sem produto.
+    const tbody = el('items-tbody');
+    const temProduto = tbody && Array.from(tbody.querySelectorAll('.item-prod-id')).some(h => String(h.value || '').trim());
+    let semCadastro = 0;
+    if (tbody && (forcar || !temProduto)) {
+      tbody.innerHTML = '';
+      const chkSem = el('chk-sem-itens');
+      if (chkSem && chkSem.checked) { chkSem.checked = false; if (typeof toggleSemItens === 'function') toggleSemItens(false); }
+      const produtos = ((db.getProdutos ? db.getProdutos() : []) || db.data.produtos || []);
+      pkg.itens.forEach(it => {
+        const cod = String(it.codigo || '').replace(/\D/g, '');
+        const prod = cod ? produtos.find(p => String(p.codigo_produto).trim() === cod) : null;
+        if (!prod) semCadastro++;
+        addItemRow({
+          produto_busca: prod ? `${prod.codigo_produto} - ${prod.descricao}` : `${cod} - ${String(it.descricao || '').toUpperCase()}`,
+          produto_id: prod ? (prod.id || prod.codigo_produto) : `${cod} - ${String(it.descricao || '').toUpperCase()}`,
+          quantidade: it.qtd_devolvida,
+          valor_unitario: it.valor_unitario,
+          motivo_item: pkg.motivo
+        });
+        const tr = tbody.lastElementChild;
+        if (tr) {
+          // Valor unitário da NF com todas as casas (13,7175): com 2 casas o
+          // total da devolução sairia uns centavos fora da nota.
+          const v = tr.querySelector('.item-val');
+          if (v) { v.step = 'any'; v.value = String(Number(it.valor_unitario || 0)); }
+          const q = tr.querySelector('.item-qtd');
+          if (q) { q.step = 'any'; q.title = 'Na NF: ' + it.quantidade + ' ' + (it.unidade || '') + (it.embalagem ? ' (' + it.embalagem + ')' : ''); }
+          if (!prod) {
+            const inp = tr.querySelector('.item-prod-busca');
+            if (inp) { inp.classList.add('border-amber-500'); inp.title = 'Produto da NF que não está no cadastro: confira'; }
+          }
+        }
+      });
+      calcTotalValores();
+    }
+    if (semCadastro) avisos.push(semCadastro + ' produto(s) fora do cadastro (borda amarela)');
+
+    if (pode('sac-detalhamento')) {
+      const partes = ['ORIGEM: NF ' + (d.nota_fiscal || '') + ' ANEXADA (LEITURA AUTOMÁTICA)'];
+      partes.push('DEVOLUÇÃO ' + (pkg.itens.length === d.itens.length && pkg.itens.every(i => Number(i.qtd_devolvida) === Number(i.quantidade)) ? 'TOTAL' : 'PARCIAL'));
+      if (d.anotacoes_manuscritas) partes.push('ESCRITO À MÃO NA NF: ' + d.anotacoes_manuscritas);
+      el('sac-detalhamento').value = partes.join('. ').toUpperCase();
+    }
+
+    // O arquivo vai junto: PDF no anexo da NF, foto junto das fotos.
+    const a = pkg.arquivo || {};
+    if (a.dataUrl && a.tipo === 'application/pdf') {
+      if (!uploadedNfDocsBase64.includes(a.dataUrl)) uploadedNfDocsBase64.push(a.dataUrl);
+      const box = el('sac-nf-pdf-preview');
+      if (box && !box.querySelector('[data-nf-ia]')) {
+        const chip = document.createElement('div');
+        chip.dataset.nfIa = '1';
+        chip.className = 'bg-slate-950 border border-sky-800/60 text-sky-300 rounded px-2 py-1 text-[10px] font-semibold';
+        chip.textContent = '📄 ' + (a.nome || 'NF.pdf') + ' (lida automaticamente)';
+        box.appendChild(chip);
+        box.classList.remove('hidden');
+      }
+    } else if (a.dataUrl && typeof uploadedFotosBase64 !== 'undefined' && !uploadedFotosBase64.includes(a.dataUrl)) {
+      uploadedFotosBase64.push(a.dataUrl);
+      const galeria = el('foto-preview-container');
+      if (galeria) {
+        galeria.innerHTML = '<div class="font-bold text-slate-400 text-[10px] w-full mb-1">Fotos (' + uploadedFotosBase64.length + '), com a foto da NF:</div>'
+          + '<div class="flex gap-2 flex-wrap">' + uploadedFotosBase64.map(f => '<img src="' + f + '" class="w-20 h-20 object-cover rounded-lg border border-slate-700 shadow">').join('') + '</div>';
+        galeria.classList.remove('hidden');
+      }
+    }
+
+    pkg.aplicado = true;
+    const main = el('main-content');
+    const antigo = el('banner-origem-nf');
+    if (antigo) antigo.remove();
+    if (main) {
+      const banner = document.createElement('div');
+      banner.id = 'banner-origem-nf';
+      banner.className = 'bg-sky-950/60 border border-sky-600 rounded-xl p-3 text-xs text-sky-200 font-semibold mb-4';
+      banner.innerHTML = `📄 Preenchido pela <strong>NF ${escapeHtmlBot(d.nota_fiscal || '')}</strong>: ${pkg.itens.length} item(ns). Confira veículo, motorista, nota de devolução e acerto e registre.`
+        + (avisos.length ? '<div class="text-amber-300 mt-1">⚠️ ' + avisos.map(escapeHtmlBot).join(' · ') + '</div>' : '');
+      main.insertBefore(banner, main.firstChild);
+    }
+    if (forcar) {
+      showToast('Devolução preenchida pela NF ' + (d.nota_fiscal || '') + '. Confira e registre.');
+      if (carga) avisarDevolucoesMesmaCarga(carga);
+    }
+  }, 60);
 }
 
 // Registrada a devolução: liga a DEV à solicitação no painel (que avisa o
