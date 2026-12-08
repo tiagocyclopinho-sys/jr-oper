@@ -1,13 +1,15 @@
 // deno-lint-ignore-file no-explicit-any
 // =============================================================================
-// BOT DE DEVOLUCOES NO WHATSAPP - JR DISTRIBUIDORA (sem IA)
+// BOT DE DEVOLUCOES NO WHATSAPP - JR DISTRIBUIDORA (com IA opcional)
 //
 // Coexistencia via Dualhook: o SAC continua no app WhatsApp Business e o bot
 // usa o mesmo numero pela Cloud API. A Meta entrega as mensagens direto aqui
 // (Webhook Override); as respostas saem pela Runtime API do Dualhook.
 //
 // Comportamento
-//   - O bot so entra na conversa quando o motorista pede ("devolucao").
+//   - O bot so entra na conversa quando o motorista abre o chamado:
+//     /devolucao ou #devolucao no comeco da mensagem (05/12). "devolucao" solta
+//     so recebe a dica; solicitacao parada 5 min expira sozinha (wa_minutos_coleta).
 //     Qualquer outra conversa fica com o SAC e NAO e gravada.
 //   - Primeiro uso de um numero: o motorista escolhe o proprio nome na lista.
 //   - Perguntas fixas (mesma ordem do bot do Telegram); no fim, resumo e envio.
@@ -20,6 +22,14 @@
 //   - Se o SAC escrever outra coisa no meio das perguntas, o bot PAUSA: nao
 //     responde nem grava a conversa ate o motorista tocar em um botao do bot
 //     ou escrever "continuar" ("cancelar" tambem vale).
+//   - MODO IA (com ANTHROPIC_API_KEY): depois de escrever "devolucao", o motorista manda tudo de uma vez
+//     (audio, texto, fotos, localizacao). Depois de ESPERA_IA_MS sem mensagem
+//     nova, os audios sao transcritos (GROQ_API_KEY whisper-large-v3-turbo, ou OPENAI_API_KEY gpt-transcribe), o
+//     Claude (Sonnet 5.5, ate 4 fotos reduzidas) le o relato e as fotos e o bot manda UM resumo.
+//     So pergunta o que faltar (cliente, motivo, total/parcial, NF, itens,
+//     nota de devolucao do cliente e acerto abatimento/PIX, fotos minimas do
+//     motivo e canhoto - 05/12; numero da carga, sugerido pela Largada - 08/12).
+//     Se a IA falhar, cai no roteiro antigo de perguntas.
 //   - Janela de 24 h da Meta: o bot so manda mensagem livre se o motorista
 //     escreveu nas ultimas 24 h. Fora disso, o pedido de complemento sai pelo
 //     modelo aprovado (bot_config: wa_modelo_complemento, padrao
@@ -37,6 +47,8 @@
 // =============================================================================
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { encodeBase64 } from "jsr:@std/encoding/base64";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -46,7 +58,26 @@ const DH = "https://api.dualhook.com/v25.0";
 const SIMULACAO = !DH_KEY;
 const BUCKET = "devolucoes-telegram";
 const HORAS_ABANDONO = 24;
+// Solicitacao parada expira depois de N minutos (Tiago, 05/12: 5 min).
+// Ajustavel sem publicar: bot_config chave wa_minutos_coleta.
+const MINUTOS_COLETA_PADRAO = 5;
+async function minutosColeta(): Promise<number> {
+  const n = Number(await cfg("wa_minutos_coleta"));
+  return n > 0 ? n : MINUTOS_COLETA_PADRAO;
+}
 const ESPERA_ALBUM_MS = 3500;
+
+// IA
+const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
+const GROQ_KEY = Deno.env.get("GROQ_API_KEY") ?? "";   // alternativa sem cartao de credito (04/12)
+const TRANSCRICAO = !!(GROQ_KEY || OPENAI_KEY);
+const IA_ATIVA = !!ANTHROPIC_KEY;
+const ia = IA_ATIVA ? new Anthropic({ apiKey: ANTHROPIC_KEY }) : null;
+const MODELO_IA = "claude-sonnet-5-5";   // escolha do Tiago em 04/12 (custo)
+const ESPERA_IA_MS = 12000;   // silencio antes de ler o relato
+const MAX_FOTOS_IA = 4;        // as mais recentes (o canhoto costuma vir por ultimo)
+const LADO_FOTO_IA = 1024;     // fotos reduzidas antes de ir para a IA (custo)
 
 function chaveServico(): string {
   const novas = Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -73,7 +104,7 @@ const json = (obj: unknown, status = 200) =>
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
 const corta = (s: unknown, n: number) => {
   const t = String(s ?? "");
@@ -207,10 +238,19 @@ async function carregarSol(id: number) {
   return data;
 }
 
+// Solicitacao em preenchimento. Parada ha mais de minutosColeta() expira aqui
+// mesmo, para nao ficar capturando a conversa do motorista com o SAC.
 async function solEmColeta(motoristaId: number) {
   const { data } = await db.from("solicitacoes_devolucao").select("*")
     .eq("motorista_id", motoristaId).eq("status", "em_coleta").maybeSingle();
-  return data;
+  if (!data) return null;
+  const minutos = await minutosColeta();
+  if (Date.now() - new Date(data.ultima_interacao_em).getTime() <= minutos * 60e3) return data;
+  // so um dos pedidos simultaneos cancela (e grava o historico)
+  const { data: feito } = await db.from("solicitacoes_devolucao")
+    .update({ status: "cancelada", etapa: null }).eq("id", data.id).eq("status", "em_coleta").select("id");
+  if (feito?.length) await historico(data.id, "em_coleta", "cancelada", "sistema", "bot", `expirou: ${minutos} min parada`);
+  return null;
 }
 
 async function atualizarSol(id: number, campos: Record<string, unknown>) {
@@ -252,8 +292,43 @@ async function mudarStatus(sol: any, novo: string, campos: Record<string, unknow
   return nova;
 }
 
-// Baixa a midia pelo Dualhook e guarda no bucket privado
-async function salvarAnexo(sol: any, msg: any, tipo: string) {
+// Baixa a midia pelo Dualhook. O /content pode redirecionar para o servidor de
+// midia da Meta; o fetch descarta o Authorization no redirecionamento entre
+// dominios (era o 401 de 04/12), entao o redirecionamento e seguido a mao.
+// Se ainda falhar, tenta pelo endereco que a consulta da midia devolve.
+async function baixarMidia(mediaId: string): Promise<{ bytes: Uint8Array; mime: string }> {
+  const auth = { authorization: `Bearer ${DH_KEY}` };
+  const pegar = async (url: string) => {
+    let r = await fetch(url, { headers: auth, redirect: "manual" });
+    const loc = r.headers.get("location");
+    if (r.status >= 300 && r.status < 400 && loc) {
+      const destino = new URL(loc, url).toString();
+      const mesmoHost = new URL(destino).host === new URL(url).host;
+      r = await fetch(destino, { headers: mesmoHost ? auth : {} });
+      if (!r.ok && !mesmoHost) r = await fetch(destino, { headers: auth });
+    }
+    return r;
+  };
+  const falhas: string[] = [];
+  let r = await pegar(`${DH}/${mediaId}/content`);
+  if (!r.ok) {
+    falhas.push(`content ${r.status} ${(await r.text().catch(() => "")).slice(0, 160)} req=${r.headers.get("x-dualhook-request-id") ?? "-"}`);
+    const m = await fetch(`${DH}/${mediaId}?phone_number_id=${await cfg("wa_phone_number_id")}`, { headers: auth });
+    const mj: any = await m.json().catch(() => ({}));
+    if (m.ok && mj.url) {
+      r = await pegar(mj.url);
+      if (!r.ok) falhas.push(`url ${r.status}`);
+    } else {
+      falhas.push(`meta ${m.status} ${JSON.stringify(mj).slice(0, 160)}`);
+    }
+  }
+  if (!r.ok) throw new Error(falhas.join(" | "));
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: r.headers.get("content-type") ?? "application/octet-stream" };
+}
+
+// Guarda a midia do motorista no bucket privado. Devolve o id do anexo e os
+// bytes (para transcrever o audio). Sem download, fica so o media_id.
+async function salvarAnexo(sol: any, msg: any, tipo: string, baixado?: { bytes: Uint8Array; mime: string } | null) {
   const midiaWa = msg.image ?? msg.document ?? msg.audio ?? msg.video;
   const midia = msg.type === "image" ? "photo" : msg.type === "audio" ? (msg.audio?.voice ? "voice" : "audio") : msg.type;
   const { data: anexo, error } = await db.from("solicitacao_anexos").insert({
@@ -261,38 +336,65 @@ async function salvarAnexo(sol: any, msg: any, tipo: string) {
     mime_type: midiaWa?.mime_type ?? null,
   }).select("id").single();
   if (error) throw new Error(`salvarAnexo: ${error.message}`);
-  if (SIMULACAO || !midiaWa?.id) return anexo.id;
-  try {
-    const r = await fetch(`${DH}/${midiaWa.id}/content`, { headers: { authorization: `Bearer ${DH_KEY}` } });
-    if (!r.ok) throw new Error(`download ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    const mime = midiaWa.mime_type ?? r.headers.get("content-type") ?? "application/octet-stream";
-    const ext = (mime.split("/")[1] ?? "bin").split(";")[0].replace("jpeg", "jpg");
-    const caminho = `whatsapp/${sol.id}/${tipo}-${anexo.id}.${ext}`;
-    const up = await db.storage.from(BUCKET).upload(caminho, bytes, { contentType: mime, upsert: false });
-    if (up.error) throw new Error(up.error.message);
-    await db.from("solicitacao_anexos").update({ storage_path: caminho, tamanho_bytes: bytes.length }).eq("id", anexo.id);
-  } catch (e) {
-    console.error(`[midia] ${(e as Error).message}`); // fica so o media_id; o SAC ve a foto na conversa
+  let arq = baixado ?? null;
+  if (!arq && !SIMULACAO && midiaWa?.id) {
+    try { arq = await baixarMidia(midiaWa.id); }
+    catch (e) { console.error(`[midia] ${(e as Error).message}`); }
   }
-  return anexo.id;
+  if (arq) {
+    try {
+      const mime = (midiaWa?.mime_type ?? arq.mime).split(";")[0].trim();
+      const ext = (mime.split("/")[1] ?? "bin").replace("jpeg", "jpg");
+      const caminho = `whatsapp/${sol.id}/${tipo}-${anexo.id}.${ext}`;
+      const up = await db.storage.from(BUCKET).upload(caminho, arq.bytes, { contentType: mime, upsert: false });
+      if (up.error) throw new Error(up.error.message);
+      await db.from("solicitacao_anexos").update({ storage_path: caminho, tamanho_bytes: arq.bytes.length }).eq("id", anexo.id);
+    } catch (e) {
+      console.error(`[midia-upload] ${(e as Error).message}`);
+    }
+  }
+  return { id: anexo.id as number, arq };
+}
+
+// ---------------------------------------------------------------------------
+// Carga (08/12): o bot sugere as cargas do motorista na Largada (hoje/ontem)
+// ---------------------------------------------------------------------------
+async function cargasSugeridas(sol: any): Promise<any[]> {
+  if (!sol.motorista_nome) return [];
+  const { data, error } = await db.rpc("bot_cargas_do_motorista", { p_nome: sol.motorista_nome, p_dias: 2 });
+  if (error) { console.error("[cargas]", error.message); return []; }
+  return (data ?? []).sort((a: any, b: any) => String(b.data_saida).localeCompare(String(a.data_saida)));
+}
+
+// Grava a carga. Fora da Largada a carga vale mesmo assim (o SAC confere).
+async function gravarCarga(sol: any, valor: string, confirmar: boolean) {
+  const carga = String(valor ?? "").replace(/\D/g, "");
+  if (carga.length < 3 || carga.length > 10) return null;
+  const { data: info } = await db.rpc("bot_carga_info", { p_carga: carga });
+  const nova = await atualizarSol(sol.id, { carga_numero: carga });
+  const aviso = info?.length ? "" : "⚠️ Não achei a carga *" + carga + "* na Largada. Pode seguir; o SAC confere.";
+  if (confirmar || aviso) await texto(sol.wa_id, confirmar ? `✔️ Carga *${carga}* anotada.` + (aviso ? "\n" + aviso : "") : aviso);
+  return nova;
 }
 
 // ---------------------------------------------------------------------------
 // Fluxo de perguntas
 // ---------------------------------------------------------------------------
-const ORDEM = ["nf", "cliente", "motivo", "tipo", "itens", "fotos", "canhoto", "localizacao", "observacoes", "resumo"];
+const ORDEM = ["nf", "carga", "cliente", "motivo", "tipo", "itens", "nfd", "acerto", "fotos", "canhoto", "localizacao", "observacoes", "resumo"];
 
 async function pendencias(sol: any) {
   const m = await motivo(sol.motivo_codigo);
   const faltas: { etapa: string; texto: string }[] = [];
   if (!sol.nota_fiscal) faltas.push({ etapa: "nf", texto: "número da nota fiscal" });
+  if (!sol.carga_numero) faltas.push({ etapa: "carga", texto: "número da carga" });
   if (!sol.cliente_id && !sol.cliente_nome) faltas.push({ etapa: "cliente", texto: "cliente" });
   if (!sol.motivo_codigo) faltas.push({ etapa: "motivo", texto: "motivo" });
   if (!sol.tipo_devolucao) faltas.push({ etapa: "tipo", texto: "se é total ou parcial" });
   if (sol.tipo_devolucao === "parcial" && (await itensDa(sol.id)).length === 0) {
     faltas.push({ etapa: "itens", texto: "itens devolvidos" });
   }
+  if (sol.cliente_emite_nfd == null) faltas.push({ etapa: "nfd", texto: "se o cliente emite nota de devolução" });
+  if (!sol.acerto) faltas.push({ etapa: "acerto", texto: "como fica o acerto" });
   const min = m?.min_fotos ?? 0;
   if (min > 0 && (await contarAnexos(sol.id, ["foto_produto"])) < min) {
     faltas.push({ etapa: "fotos", texto: `pelo menos ${min} foto(s)` });
@@ -326,8 +428,23 @@ async function perguntar(sol: any): Promise<unknown> {
   const wa = sol.wa_id;
   const id = sol.id;
   switch (sol.etapa) {
+    case "ia_coleta":
+      return texto(wa, "▶️ Pode continuar: mande *áudio, texto ou fotos*. Quando parar, eu monto o resumo.");
+    case "ia_revisao":
+      return seguirIA(sol);
     case "nf":
       return texto(wa, "🧾 Qual o *número da nota fiscal*?\n_Só os números. Ex.: 1320080_");
+    case "carga": {
+      const sug = await cargasSugeridas(sol);
+      if (sug.length) {
+        const dataBr = (d: string) => String(d ?? "").split("-").reverse().slice(0, 2).join("/");
+        return botoes(wa, "🚚 Qual o *número da carga*?\n" +
+          sug.slice(0, 2).map((c: any) => `• *${c.carga}* · ${c.rota ?? ""} · ${dataBr(c.data_saida)}`).join("\n"),
+          [...sug.slice(0, 2).map((c: any) => [`carga:${id}:${c.carga}`, `Carga ${c.carga}`] as [string, string]),
+           [`carga:${id}:outra`, "Outra carga"]]);
+      }
+      return texto(wa, "🚚 Qual o *número da carga*?\n_Só os números, como está no romaneio. Ex.: 45714_");
+    }
     case "cliente":
       return texto(wa, "🏪 Qual o *cliente*?\n_Digite o código ou parte do nome. Ex.: AURORA_");
     case "cliente_manual":
@@ -349,6 +466,12 @@ async function perguntar(sol: any): Promise<unknown> {
         ? botoes(wa, corpo, [[`itens_fim:${id}`, "✅ Terminei"], [`itens_desf:${id}`, "↩️ Apagar último"]])
         : texto(wa, corpo);
     }
+    case "nfd":
+      return botoes(wa, "🧾 O cliente vai emitir *nota fiscal de devolução*?",
+        [[`nfd:${id}:sim`, "Sim, emite"], [`nfd:${id}:nao`, "Não emite"]]);
+    case "acerto":
+      return botoes(wa, "💰 Como fica o *acerto* com o cliente?\n• *Abatimento*: desconta no boleto da compra\n• *JR paga no PIX*: a JR paga a diferença ao cliente",
+        [[`acerto:${id}:abatimento`, "Abatimento"], [`acerto:${id}:pix`, "JR paga no PIX"]]);
     case "fotos": {
       const m = await motivo(sol.motivo_codigo);
       const min = m?.min_fotos ?? 0;
@@ -399,10 +522,13 @@ async function montarResumo(sol: any, aviso = ""): Promise<string> {
     `📦 *SOLICITAÇÃO ${sol.protocolo}*`,
     `👤 Motorista: *${sol.motorista_nome}*`,
     `🧾 NF: *${sol.nota_fiscal}*` + (sol.nf_duplicada_de ? `  ⚠️ _mesma NF da ${sol.nf_duplicada_de}_` : ""),
+    `🚚 Carga: *${sol.carga_numero ?? "-"}*`,
     `🏪 Cliente: ${cliente}`,
     `❓ Motivo: *${m?.nome ?? sol.motivo_codigo}*`,
     `📦 Tipo: *${sol.tipo_devolucao === "total" ? "TOTAL (nota inteira)" : "PARCIAL"}*`,
   ];
+  if (sol.cliente_emite_nfd != null) l.push(`🧾 Nota de devolução: *${sol.cliente_emite_nfd ? "CLIENTE EMITE" : "CLIENTE NÃO EMITE"}*`);
+  if (sol.acerto) l.push(`💰 Acerto: *${sol.acerto === "pix" ? "JR PAGA A DIFERENÇA NO PIX" : "ABATIMENTO NO BOLETO"}*`);
   if (itens.length) l.push("📝 Itens:\n" + itens.map((i: any) => `   • ${i.texto}`).join("\n"));
   l.push(`📷 Fotos: ${nFotos}   |   🧾 Canhoto: ${nCanhoto ? "sim" : `não (${sol.canhoto_justificativa ?? "-"})`}`);
   l.push(sol.latitude != null ? "📍 Localização: enviada" : `📍 Localização: não enviada (${sol.localizacao_justificativa ?? "-"})`);
@@ -415,10 +541,14 @@ async function montarResumo(sol: any, aviso = ""): Promise<string> {
 // ---------------------------------------------------------------------------
 // Mensagens do motorista
 // ---------------------------------------------------------------------------
-const PALAVRA_GATILHO = (t: string) => {
-  const s = semAcento(t);
-  return s.split(/\s+/).length <= 4 && /devolu|devolver/.test(s);
-};
+// Chamado padrao (decisao do Tiago em 05/12): a mensagem precisa COMECAR com
+// /devolucao ou #devolucao (com ou sem acento). "devolucao" solta no meio da
+// conversa com o SAC nao abre nada. O relato pode vir na mesma mensagem.
+const PALAVRA_GATILHO = (t: string) => /^[\/#]\s*devolu/.test(semAcento(t));
+
+// "devolucao" escrita sem a barra: o bot so ensina o chamado
+const AVISO_CHAMADO = "Para abrir uma devolução, escreva */devolução* (com a barra no começo).";
+const SO_A_PALAVRA = (t: string) => !!t.trim() && !PALAVRA_GATILHO(t) && PALAVRA_SO_GATILHO(t);
 
 // O que o motorista "disse": texto, id do botao/lista ou tipo de midia
 function lerMensagem(msg: any) {
@@ -441,6 +571,7 @@ async function tratarMotorista(msg: any, waId: string, nomePerfil: string) {
       return concluirCadastro(waId, nomePerfil, botao.split(":")[1]);
     }
     if (cadValido) return buscarNomeCadastro(waId, txt);
+    if (SO_A_PALAVRA(txt)) return texto(waId, AVISO_CHAMADO);
     if (!PALAVRA_GATILHO(txt)) return; // conversa normal com o SAC: o bot nao se mete
     await db.from("whatsapp_cadastro").upsert({ telefone_chave: chave, wa_id: waId, etapa: "nome", criado_em: new Date().toISOString() });
     return texto(waId,
@@ -483,7 +614,14 @@ async function tratarMotorista(msg: any, waId: string, nomePerfil: string) {
 
   const sol = await solEmColeta(vinc.motorista_id);
   if (!sol) {
-    if (PALAVRA_GATILHO(txt)) return novaSolicitacao(vinc, nomeMot, waId);
+    // So abre com a palavra escrita: audio fora de uma devolucao aberta nao e
+    // transcrito (nao custa nada nem e gravado). Decisao do Tiago em 04/12.
+    if (PALAVRA_GATILHO(txt)) return novaSolicitacao(vinc, nomeMot, waId, msg);
+    if (SO_A_PALAVRA(txt)) return texto(waId, AVISO_CHAMADO);
+    // botao de uma solicitacao que ja expirou
+    if (botao && /^[a-z_]+:\d+/.test(botao)) {
+      return texto(waId, `⌛ Essa solicitação ficou mais de ${await minutosColeta()} min parada e foi encerrada. Para abrir outra, escreva */devolução*.`);
+    }
     return; // conversa normal com o SAC
   }
   if (semAcento(txt) === "cancelar") {
@@ -492,6 +630,7 @@ async function tratarMotorista(msg: any, waId: string, nomePerfil: string) {
   }
   if (sol.wa_id !== waId) await atualizarSol(sol.id, { wa_id: waId });
   if (botao) return tratarBotao({ ...sol, wa_id: waId }, botao, nomeMot, vinc);
+  if (String(sol.etapa ?? "").startsWith("ia_")) return tratarEtapaIA({ ...sol, wa_id: waId }, msg);
   return tratarEtapa({ ...sol, wa_id: waId }, msg);
 }
 
@@ -522,7 +661,7 @@ async function concluirCadastro(waId: string, nomePerfil: string, escolha: strin
   return novaSolicitacao(vinc, mot.nome, waId);
 }
 
-async function novaSolicitacao(vinc: any, nomeMot: string, waId: string) {
+async function novaSolicitacao(vinc: any, nomeMot: string, waId: string, msgGatilho?: any) {
   const existente = await solEmColeta(vinc.motorista_id);
   if (existente) {
     const parada = Date.now() - new Date(existente.ultima_interacao_em).getTime() > HORAS_ABANDONO * 3600e3;
@@ -534,12 +673,24 @@ async function novaSolicitacao(vinc: any, nomeMot: string, waId: string) {
   }
   const { data: sol, error } = await db.from("solicitacoes_devolucao").insert({
     origem: "whatsapp", motorista_id: vinc.motorista_id, motorista_nome: nomeMot, wa_id: waId,
-    telefone_motorista: waId, etapa: "nf",
+    telefone_motorista: waId, etapa: IA_ATIVA ? "ia_coleta" : "nf",
   }).select("*").single();
   if (error) throw new Error(`novaSolicitacao: ${error.message}`);
   await historico(sol.id, null, "em_coleta", "motorista", nomeMot, "aberta pelo WhatsApp");
-  await texto(waId, `📦 Nova devolução *${sol.protocolo}*\n_Para desistir a qualquer momento, escreva: cancelar_`);
-  return perguntar(sol);
+  if (!IA_ATIVA) {
+    await texto(waId, `📦 Nova devolução *${sol.protocolo}*\n_Para desistir a qualquer momento, escreva: cancelar_`);
+    return perguntar(sol);
+  }
+  await texto(waId,
+    `📦 Nova devolução *${sol.protocolo}*\n\n` +
+    "Pode mandar *tudo de uma vez*, do jeito que for mais fácil:\n" +
+    "🎤 *áudio* ou texto com a *nota*, a *carga*, o *cliente*, *o que voltou* (código e quantidade) e o *motivo*\n" +
+    "🧾 se o cliente emite *nota de devolução* e se o acerto é *abatimento* ou *PIX*\n" +
+    "📷 *fotos* do produto e do canhoto\n" +
+    "📍 localização, se puder\n\n" +
+    "Quando parar de mandar, eu monto o resumo para você conferir.\n_Para desistir: escreva cancelar_");
+  // a propria mensagem que abriu pode ja trazer o relato
+  if (msgGatilho && !PALAVRA_SO_GATILHO(lerMensagem(msgGatilho).txt)) return tratarEtapaIA({ ...sol, wa_id: waId }, msgGatilho);
 }
 
 async function tratarEtapa(sol: any, msg: any) {
@@ -564,6 +715,12 @@ async function tratarEtapa(sol: any, msg: any) {
       const nova = await atualizarSol(sol.id, { nota_fiscal: nf, nf_duplicada_de: nfDup });
       await texto(wa, `✔️ NF *${nf}* anotada.` + (nfDup ? `\n⚠️ Já existe a ${nfDup} com esta NF. Pode seguir; o SAC vai ver as duas.` : ""));
       return avancar(nova, "nf");
+    }
+    case "carga": {
+      const nova = await gravarCarga(sol, txt, !sol.ia_resultado);
+      if (!nova) return texto(wa, "Não entendi. Mande *só os números* da carga. Ex.: 45714");
+      if (sol.ia_resultado) return seguirIA({ ...(await atualizarSol(sol.id, { etapa: "ia_coleta" })), wa_id: wa });
+      return avancar(nova, "carga");
     }
     case "cliente": {
       // Codigo pode ter 1 ou 2 digitos; so o nome exige 3 letras.
@@ -603,7 +760,7 @@ async function tratarEtapa(sol: any, msg: any) {
         return perguntar(sol);
       }
       const tipoAnexo = sol.etapa === "fotos" ? "foto_produto" : "canhoto";
-      const anexoId = await salvarAnexo(sol, msg, tipoAnexo);
+      const anexoId = (await salvarAnexo(sol, msg, tipoAnexo)).id;
       await atualizarSol(sol.id, tipoAnexo === "canhoto" ? { canhoto_justificativa: null } : {});
       // Varias fotos chegam juntas: responde so depois da ultima
       await dormir(ESPERA_ALBUM_MS);
@@ -621,6 +778,10 @@ async function tratarEtapa(sol: any, msg: any) {
     }
     case "canhoto_justificativa": {
       if (txt.length < 3) return perguntar(sol);
+      if (sol.ia_resultado) { // veio do modo IA: volta para o resumo
+        const nova = await atualizarSol(sol.id, { canhoto_justificativa: txt.toUpperCase(), etapa: "ia_coleta" });
+        return seguirIA({ ...nova, wa_id: wa });
+      }
       return avancar(await atualizarSol(sol.id, { canhoto_justificativa: txt.toUpperCase() }), "canhoto_justificativa");
     }
     case "localizacao":
@@ -656,10 +817,15 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
   const wa = sol.wa_id;
   switch (acao) {
     case "cli": {
+      if (valor === "manual" && modoIA(sol)) {
+        await atualizarSol(sol.id, { etapa: "ia_coleta", cliente_id: null, cliente_codigo: null, cliente_nome: null, cliente_cidade: null });
+        return texto(wa, "🏪 Fale ou escreva o *nome do cliente* como está na nota (ou o código).");
+      }
       if (valor === "manual") return perguntar(await atualizarSol(sol.id, { etapa: "cliente_manual" }));
       const { data: c } = await db.from("clientes").select("id, codigo_cliente, razao_social, cidade").eq("id", Number(valor)).maybeSingle();
       if (!c) return perguntar(sol);
       const nova = await atualizarSol(sol.id, { cliente_id: c.id, cliente_codigo: c.codigo_cliente, cliente_nome: c.razao_social, cliente_cidade: c.cidade });
+      if (modoIA(sol)) return seguirIA({ ...nova, wa_id: wa });
       await texto(wa, `✔️ Cliente: *${c.codigo_cliente} - ${c.razao_social}*`);
       return avancar(nova, "cliente");
     }
@@ -667,6 +833,7 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
       const m = await motivo(valor);
       if (!m) return perguntar(sol);
       const nova = await atualizarSol(sol.id, { motivo_codigo: m.codigo });
+      if (modoIA(sol)) return seguirIA({ ...nova, wa_id: wa });
       await texto(wa, `✔️ Motivo: *${m.nome}*`);
       return avancar(nova, "motivo");
     }
@@ -674,7 +841,28 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
       if (valor !== "total" && valor !== "parcial") return perguntar(sol);
       if (valor === "total") await db.from("solicitacao_itens").delete().eq("solicitacao_id", sol.id);
       const nova = await atualizarSol(sol.id, { tipo_devolucao: valor });
+      if (modoIA(sol)) return seguirIA({ ...nova, wa_id: wa });
       return avancar(nova, "tipo");
+    }
+    case "carga": {
+      if (valor === "outra") {
+        if (modoIA(sol)) await atualizarSol(sol.id, { etapa: "carga" });
+        return texto(wa, "🚚 Digite o *número da carga* (só os números, como está no romaneio):");
+      }
+      const nova = await gravarCarga(sol, valor, !sol.ia_resultado);
+      if (!nova) return perguntar(sol);
+      if (sol.ia_resultado) return seguirIA({ ...(await atualizarSol(sol.id, { etapa: "ia_coleta" })), wa_id: wa });
+      return avancar(nova, "carga");
+    }
+    case "nfd":
+    case "acerto": {
+      const campos = acao === "nfd"
+        ? (valor === "sim" || valor === "nao" ? { cliente_emite_nfd: valor === "sim" } : null)
+        : (valor === "abatimento" || valor === "pix" ? { acerto: valor } : null);
+      if (!campos) return perguntar(sol);
+      const nova = await atualizarSol(sol.id, campos);
+      if (modoIA(sol)) return seguirIA({ ...nova, wa_id: wa });
+      return avancar(nova, acao);
     }
     case "itens_fim": {
       if (!(await itensDa(sol.id)).length) return perguntar(sol);
@@ -689,6 +877,7 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
       return avancar(sol, "fotos");
     case "can_nao": {
       const m = await motivo(sol.motivo_codigo);
+      if (modoIA(sol)) return perguntar(await atualizarSol(sol.id, { etapa: "canhoto_justificativa" }));
       if (m?.exige_canhoto ?? true) return perguntar(await atualizarSol(sol.id, { etapa: "canhoto_justificativa" }));
       return avancar(sol, "canhoto");
     }
@@ -703,12 +892,17 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
       await mudarStatus(sol, "cancelada", { etapa: null }, "motorista", nomeMot, "cancelada pelo motorista");
       return texto(wa, `🚫 A solicitação *${sol.protocolo}* foi cancelada.`);
     case "corr":
+      if (modoIA(sol)) {
+        await atualizarSol(sol.id, { etapa: "ia_coleta", corrigindo: true });
+        return texto(wa, "✏️ O que precisa mudar? *Fale por áudio* ou escreva. Pode mandar foto também.");
+      }
       return listaOpcoes(wa, "O que você quer corrigir?", "Escolher", [
-        { id: `fix:${sol.id}:nf`, title: "Nota fiscal" },
+        { id: `fix:${sol.id}:carga`, title: "Carga e nota fiscal", description: "pergunta as duas de novo" },
         { id: `fix:${sol.id}:cliente`, title: "Cliente" },
         { id: `fix:${sol.id}:motivo`, title: "Motivo" },
         { id: `fix:${sol.id}:tipo`, title: "Total ou parcial" },
         { id: `fix:${sol.id}:itens`, title: "Itens", description: "apaga os itens e anota de novo" },
+        { id: `fix:${sol.id}:nfd`, title: "Nota dev. e acerto", description: "nota de devolução e forma de acerto" },
         { id: `fix:${sol.id}:fotos`, title: "Fotos", description: "apaga as fotos e manda de novo" },
         { id: `fix:${sol.id}:canhoto`, title: "Canhoto" },
         { id: `fix:${sol.id}:localizacao`, title: "Localização" },
@@ -721,11 +915,14 @@ async function tratarBotao(sol: any, botao: string, nomeMot: string, vinc: any) 
       if (valor === "canhoto") { await db.from("solicitacao_anexos").delete().eq("solicitacao_id", sol.id).eq("tipo", "canhoto"); campos.canhoto_justificativa = null; }
       if (valor === "localizacao") Object.assign(campos, { latitude: null, longitude: null, localizacao_justificativa: null });
       if (valor === "observacoes") campos.observacoes = null;
+      if (valor === "nfd") Object.assign(campos, { cliente_emite_nfd: null, acerto: null });
+      if (valor === "carga") Object.assign(campos, { carga_numero: null, nota_fiscal: null, nf_duplicada_de: null });
       if (!ORDEM.includes(valor)) return perguntar(sol);
       return perguntar(await atualizarSol(sol.id, campos));
     }
     case "env": {
-      const faltas = await pendencias(sol);
+      const faltas = modoIA(sol) ? await pendenciasIA(sol, await itensDa(sol.id)) : await pendencias(sol);
+      if (faltas.length && modoIA(sol)) return seguirIA(sol);
       if (faltas.length) return perguntar(await atualizarSol(sol.id, { etapa: "resumo" }));
       const aviso = vinc.primeiro_uso ? "⚠️ _Primeiro uso deste número: SAC, confira se é mesmo este motorista._" : "";
       const enviada = await mudarStatus(sol, "aguardando_sac",
@@ -860,6 +1057,319 @@ async function tratarEcoSac(eco: any) {
 }
 
 // ---------------------------------------------------------------------------
+// Modo IA: relato livre + leitura pelo Claude
+// ---------------------------------------------------------------------------
+const modoIA = (sol: any) => String(sol?.etapa ?? "").startsWith("ia_");
+
+// "devolução" sozinha (sem relato junto)
+// (tira a palavra e ve se sobra algo: "#devolucao nota 123" tem relato)
+const PALAVRA_SO_GATILHO = (t: string) =>
+  !semAcento(t).replace(/[^a-z0-9 ]/g, " ").replace(/\bdevol\w*/g, " ").trim();
+
+// Mostra "digitando..." para o motorista saber que o bot esta trabalhando
+async function digitando(mensagemId: string) {
+  if (SIMULACAO || !mensagemId) return;
+  try {
+    const phoneId = await cfg("wa_phone_number_id");
+    await fetch(`${DH}/${phoneId}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${DH_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", status: "read", message_id: mensagemId, typing_indicator: { type: "text" } }),
+    });
+  } catch (_) { /* so cosmetico */ }
+}
+
+// Groq (Whisper) se houver GROQ_API_KEY; senao OpenAI. Mesmo formato de pedido.
+async function transcrever(arq: { bytes: Uint8Array; mime: string }): Promise<string> {
+  if (!TRANSCRICAO) throw new Error("sem chave de transcricao");
+  const mime = arq.mime.split(";")[0].trim() || "audio/ogg";
+  const fd = new FormData();
+  if (GROQ_KEY) {
+    fd.append("model", "whisper-large-v3-turbo");
+    fd.append("language", "pt");
+  } else {
+    fd.append("model", "gpt-transcribe");
+  }
+  fd.append("file", new Blob([arq.bytes], { type: mime }), "audio." + (mime.split("/")[1] ?? "ogg"));
+  const url = GROQ_KEY ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
+  const r = await fetch(url, {
+    method: "POST", headers: { authorization: `Bearer ${GROQ_KEY || OPENAI_KEY}` }, body: fd,
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`transcricao ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+  return String(j.text ?? "").trim();
+}
+
+// Tudo que o motorista manda durante a coleta: guarda e espera o silencio
+async function tratarEtapaIA(sol: any, msg: any) {
+  const wa = sol.wa_id;
+  const { txt, tipo } = lerMensagem(msg);
+  digitando(msg.id);
+  const tipoRelato = sol.corrigindo ? "correcao" : "texto";
+
+  if (tipo === "image") {
+    await salvarAnexo(sol, msg, "foto_produto");
+  } else if (tipo === "audio") {
+    const anexo = await salvarAnexo(sol, msg, "audio");
+    if (anexo.arq && TRANSCRICAO) {
+      try {
+        const fala = await transcrever(anexo.arq);
+        if (fala) await db.from("solicitacao_relato").insert({ solicitacao_id: sol.id, tipo: sol.corrigindo ? "correcao" : "audio", texto: fala, anexo_id: anexo.id });
+      } catch (e) {
+        console.error("[transcricao]", (e as Error).message);
+        await texto(wa, "🎤 Não consegui ouvir esse áudio. Pode mandar de novo ou escrever?");
+      }
+    } else {
+      await texto(wa, "🎤 Não consegui abrir esse áudio. Pode mandar de novo ou escrever?");
+    }
+  } else if (tipo === "location") {
+    await atualizarSol(sol.id, { latitude: msg.location.latitude, longitude: msg.location.longitude, localizacao_justificativa: null });
+  } else if (tipo === "document" || tipo === "video") {
+    await salvarAnexo(sol, msg, "observacao");
+  } else if (txt) {
+    // resposta curta so com a NF quando ela e o que falta: nao precisa da IA
+    const nf = txt.replace(/\D/g, "");
+    if (/^[\d\s.\-\/]+$/.test(txt) && nf.length >= 3 && nf.length <= 10 && sol.ia_resultado) {
+      if (!sol.nota_fiscal) {
+        const nova = await atualizarSol(sol.id, { nota_fiscal: nf });
+        return seguirIA({ ...nova, wa_id: wa });
+      }
+      if (!sol.carga_numero) {
+        const nova = await gravarCarga(sol, nf, false);
+        if (nova) return seguirIA({ ...nova, wa_id: wa });
+      }
+    }
+    if (!PALAVRA_SO_GATILHO(txt)) {
+      await db.from("solicitacao_relato").insert({ solicitacao_id: sol.id, tipo: tipoRelato, texto: txt });
+    }
+  } else {
+    return;
+  }
+  if (sol.etapa === "ia_revisao") await atualizarSol(sol.id, { etapa: "ia_coleta" });
+  return esperarELer(sol);
+}
+
+// Espera ESPERA_IA_MS sem mensagem nova e entao le tudo com a IA
+async function esperarELer(sol: any) {
+  const wa = sol.wa_id;
+  // Cada mensagem carimba a solicitacao; so quem carimbou por ultimo le.
+  const minha = new Date().toISOString();
+  await db.from("solicitacoes_devolucao").update({ ultima_interacao_em: minha }).eq("id", sol.id);
+  await dormir(ESPERA_IA_MS);
+  const atual = await carregarSol(sol.id);
+  if (!atual || atual.status !== "em_coleta" || !modoIA(atual)) return;
+  if (new Date(atual.ultima_interacao_em).getTime() !== new Date(minha).getTime()) return; // chegou mensagem nova: ela le
+  if ((await vinculoDo(wa))?.pausado_em) return;
+  const [{ count: nRelato }, { count: nFotos }] = await Promise.all([
+    db.from("solicitacao_relato").select("id", { count: "exact", head: true }).eq("solicitacao_id", sol.id),
+    db.from("solicitacao_anexos").select("id", { count: "exact", head: true }).eq("solicitacao_id", sol.id).eq("midia", "photo"),
+  ]);
+  if (!nRelato && !nFotos) return; // so disse "devolucao": espera o relato
+  let ambiguos: any[] = [];
+  try {
+    const res = await lerComIA(atual);
+    ambiguos = await aplicarIA(atual, res);
+  } catch (e) {
+    console.error("[ia]", (e as Error).message);
+    await historico(sol.id, null, null, "sistema", "bot", `IA indisponivel: ${(e as Error).message.slice(0, 200)}`);
+    await texto(wa, "⚠️ Não consegui montar o resumo sozinho. Vou te fazer as perguntas, uma de cada vez.");
+    const nova = await atualizarSol(sol.id, { etapa: "resumo", corrigindo: true });
+    return perguntar({ ...nova, wa_id: wa });
+  }
+  return seguirIA({ ...(await carregarSol(sol.id)), wa_id: wa }, ambiguos);
+}
+
+const SISTEMA_IA = `Você organiza solicitações de devolução de mercadoria de uma distribuidora de alimentos (JR Distribuidora, Tocantins).
+Um motorista mandou, pelo WhatsApp, áudios (já transcritos, podem ter erros de transcrição), textos e fotos.
+Extraia os dados da devolução. Regras:
+- nota_fiscal: só os dígitos do número da nota fiscal. Números falados por extenso viram dígitos. Pode estar visível em foto da nota ou do canhoto. "" se não souber.
+- carga_numero: só os dígitos do número da CARGA (do romaneio/mapa de carga, normalmente 5 dígitos, ex.: 45714). Não confunda com a nota fiscal. "" se não souber.
+- cliente_codigo: código numérico do cliente, se dito ou visível na nota. "" se não souber.
+- cliente_nome: nome do cliente/estabelecimento como o motorista disse ou como aparece na nota. "" se não souber.
+- motivo_codigo: o código da lista de motivos que melhor descreve o problema relatado. "" se o motorista não disse nada que permita escolher.
+- tipo_devolucao: "total" se voltou a nota inteira, "parcial" se voltou só parte, "indefinido" se não deu para saber.
+- itens: um item por linha, em MAIÚSCULAS, no formato PRODUTO QUANTIDADE UNIDADE (ex.: FRANGO INTEIRO 12 CX). Se o motorista disser o código do produto, coloque o código antes (ex.: 1234 FRANGO INTEIRO 12 CX). Lista vazia se for total ou não disse.
+- cliente_emite_nfd: "sim" se o motorista disse que o cliente vai emitir (ou emitiu) nota fiscal de devolução, "nao" se disse que o cliente não emite, "indefinido" se não falou.
+- acerto: "abatimento" se o acerto for desconto/abatimento no boleto da compra, "pix" se a JR vai pagar a diferença ao cliente (PIX), "indefinido" se não falou.
+- observacoes: outras informações úteis para o SAC, curtas, em MAIÚSCULAS. "" se nada.
+- canhoto_justificativa: se o motorista explicou por que não tem canhoto assinado, a explicação curta em MAIÚSCULAS; senão "".
+- fotos: classifique cada foto pelo número do anexo: "canhoto" (canhoto ou nota fiscal em papel), "produto" (mercadoria, embalagem, etiqueta, balança) ou "outro".
+- Mensagens marcadas como CORREÇÃO valem mais do que as anteriores.
+- Nunca invente: na dúvida, deixe vazio.`;
+
+async function lerComIA(sol: any) {
+  if (!ia) throw new Error("IA desligada");
+  const [{ data: relato }, { data: motivos }, { data: anexos }] = await Promise.all([
+    db.from("solicitacao_relato").select("tipo, texto").eq("solicitacao_id", sol.id).order("id"),
+    db.from("motivos_devolucao").select("codigo, nome").eq("ativo", true).eq("visivel_motorista", true).order("ordem"),
+    db.from("solicitacao_anexos").select("id, storage_path, mime_type").eq("solicitacao_id", sol.id).eq("midia", "photo")
+      .not("storage_path", "is", null).order("id", { ascending: false }).limit(MAX_FOTOS_IA),
+  ]);
+  (anexos ?? []).reverse();
+  const codigos = (motivos ?? []).map((m: any) => m.codigo);
+  const conteudo: any[] = [{
+    type: "text",
+    text: "Motivos possíveis (código: nome):\n" + (motivos ?? []).map((m: any) => `${m.codigo}: ${m.nome}`).join("\n"),
+  }];
+  const idsFotos: number[] = [];
+  const aceitos = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+  for (const a of anexos ?? []) {
+    const mime = String(a.mime_type ?? "image/jpeg").split(";")[0];
+    if (!aceitos.includes(mime)) continue;
+    // reduzida pelo proprio Storage; se a transformacao falhar, vai a original
+    let { data: blob } = await db.storage.from(BUCKET).download(a.storage_path,
+      { transform: { width: LADO_FOTO_IA, height: LADO_FOTO_IA, resize: "contain", quality: 70, format: "origin" } } as any);
+    if (!blob) ({ data: blob } = await db.storage.from(BUCKET).download(a.storage_path));
+    if (!blob) continue;
+    const tipoReal = String(blob.type || "").split(";")[0];
+    conteudo.push({ type: "text", text: `Foto do anexo ${a.id}:` });
+    conteudo.push({ type: "image", source: { type: "base64", media_type: aceitos.includes(tipoReal) ? tipoReal : mime, data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) } });
+    idsFotos.push(a.id);
+  }
+  const linhas = (relato ?? []).map((m: any, i: number) =>
+    `${i + 1}. [${m.tipo === "audio" ? "ÁUDIO" : m.tipo === "correcao" ? "CORREÇÃO" : "TEXTO"}] ${m.texto}`);
+  conteudo.push({ type: "text", text: "Mensagens do motorista, em ordem:\n" + (linhas.join("\n") || "(nenhuma, só fotos)") });
+
+  const schema = {
+    type: "object", additionalProperties: false,
+    required: ["nota_fiscal", "carga_numero", "cliente_codigo", "cliente_nome", "motivo_codigo", "tipo_devolucao", "cliente_emite_nfd", "acerto", "itens", "observacoes", "canhoto_justificativa", "fotos"],
+    properties: {
+      nota_fiscal: { type: "string" },
+      carga_numero: { type: "string" },
+      cliente_codigo: { type: "string" },
+      cliente_nome: { type: "string" },
+      motivo_codigo: { type: "string", enum: [...codigos, ""] },
+      tipo_devolucao: { type: "string", enum: ["total", "parcial", "indefinido"] },
+      cliente_emite_nfd: { type: "string", enum: ["sim", "nao", "indefinido"] },
+      acerto: { type: "string", enum: ["abatimento", "pix", "indefinido"] },
+      itens: { type: "array", items: { type: "string" } },
+      observacoes: { type: "string" },
+      canhoto_justificativa: { type: "string" },
+      fotos: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["anexo_id", "tipo"],
+          properties: { anexo_id: { type: "integer" }, tipo: { type: "string", enum: ["produto", "canhoto", "outro"] } },
+        },
+      },
+    },
+  };
+
+  const resp: any = await ia.beta.messages.create({
+    model: MODELO_IA,
+    max_tokens: 4000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    system: SISTEMA_IA,
+    messages: [{ role: "user", content: conteudo }],
+  } as any);
+  if (resp.stop_reason === "refusal") throw new Error("IA recusou");
+  const bloco = (resp.content ?? []).find((b: any) => b.type === "text");
+  if (!bloco) throw new Error(`IA sem texto (${resp.stop_reason})`);
+  const res = JSON.parse(bloco.text);
+  res._fotos_enviadas = idsFotos;
+  return res;
+}
+
+// Grava o que a IA entendeu. Devolve clientes candidatos se o nome for ambiguo.
+async function aplicarIA(sol: any, res: any): Promise<any[]> {
+  const campos: Record<string, unknown> = { ia_resultado: res, corrigindo: false, etapa: "ia_coleta" };
+  const nf = String(res.nota_fiscal ?? "").replace(/\D/g, "");
+  if (nf.length >= 3 && nf.length <= 10) campos.nota_fiscal = nf;
+  const carga = String(res.carga_numero ?? "").replace(/\D/g, "");
+  if (carga.length >= 3 && carga.length <= 10 && carga !== String(campos.nota_fiscal ?? sol.nota_fiscal ?? "")) campos.carga_numero = carga;
+  if (res.motivo_codigo) campos.motivo_codigo = res.motivo_codigo;
+  if (res.tipo_devolucao === "total" || res.tipo_devolucao === "parcial") campos.tipo_devolucao = res.tipo_devolucao;
+  if (res.cliente_emite_nfd === "sim" || res.cliente_emite_nfd === "nao") campos.cliente_emite_nfd = res.cliente_emite_nfd === "sim";
+  if (res.acerto === "abatimento" || res.acerto === "pix") campos.acerto = res.acerto;
+  if (res.observacoes) campos.observacoes = String(res.observacoes).slice(0, 1500);
+  if (res.canhoto_justificativa) campos.canhoto_justificativa = String(res.canhoto_justificativa).slice(0, 300);
+
+  // cliente: pelo codigo; senao pelo nome no cadastro
+  let ambiguos: any[] = [];
+  const cod = String(res.cliente_codigo ?? "").replace(/\D/g, "");
+  const nome = String(res.cliente_nome ?? "").trim();
+  const termo = cod || nome;
+  const mudouCliente = termo && !(sol.cliente_id && (cod === String(sol.cliente_codigo ?? "") || (!cod && nome.toUpperCase() === String(sol.cliente_nome ?? ""))));
+  if (mudouCliente) {
+    const { data: achados } = await db.rpc("bot_buscar_clientes", { p_termo: termo, p_limite: 9 });
+    const exato = cod ? (achados ?? []).find((c: any) => c.codigo_cliente === String(Number(cod))) : null;
+    const c = exato ?? ((achados ?? []).length === 1 ? achados[0] : null);
+    if (c) Object.assign(campos, { cliente_id: c.id, cliente_codigo: c.codigo_cliente, cliente_nome: c.razao_social, cliente_cidade: c.cidade });
+    else if ((achados ?? []).length > 1) { ambiguos = achados; Object.assign(campos, { cliente_id: null, cliente_codigo: null, cliente_nome: null, cliente_cidade: null }); }
+    else if (nome.length >= 3) Object.assign(campos, { cliente_id: null, cliente_codigo: null, cliente_cidade: null, cliente_nome: nome.toUpperCase() });
+  }
+  await atualizarSol(sol.id, campos);
+
+  // itens: a IA devolve a lista inteira atualizada
+  const itens = (Array.isArray(res.itens) ? res.itens : []).map((t: any) => String(t).toUpperCase().trim()).filter(Boolean).slice(0, 40);
+  if (itens.length || res.tipo_devolucao === "total") {
+    await db.from("solicitacao_itens").delete().eq("solicitacao_id", sol.id);
+    if (itens.length) await db.from("solicitacao_itens").insert(itens.map((t: string) => ({ solicitacao_id: sol.id, texto: t })));
+  }
+  // fotos: produto ou canhoto
+  for (const f of Array.isArray(res.fotos) ? res.fotos : []) {
+    if (!(res._fotos_enviadas ?? []).includes(f.anexo_id)) continue;
+    await db.from("solicitacao_anexos").update({ tipo: f.tipo === "canhoto" ? "canhoto" : "foto_produto" })
+      .eq("id", f.anexo_id).eq("solicitacao_id", sol.id);
+  }
+  return ambiguos;
+}
+
+async function pendenciasIA(sol: any, itens: any[]) {
+  const faltas: string[] = [];
+  if (!sol.cliente_id && !sol.cliente_nome) faltas.push("cliente");
+  if (!sol.motivo_codigo) faltas.push("motivo");
+  if (!sol.tipo_devolucao) faltas.push("tipo");
+  if (!sol.nota_fiscal) faltas.push("nf");
+  if (!sol.carga_numero) faltas.push("carga");
+  if (sol.tipo_devolucao === "parcial" && !itens.length) faltas.push("itens");
+  if (sol.cliente_emite_nfd == null) faltas.push("nfd");
+  if (!sol.acerto) faltas.push("acerto");
+  // fotos tambem sao obrigatorias no modo IA (Tiago, 05/12): minimo do motivo + canhoto
+  if (sol.motivo_codigo) {
+    const m = await motivo(sol.motivo_codigo);
+    if ((m?.min_fotos ?? 0) > 0 && (await contarAnexos(sol.id, ["foto_produto"])) < m.min_fotos) faltas.push("fotos");
+    if ((m?.exige_canhoto ?? true) && !sol.canhoto_justificativa && (await contarAnexos(sol.id, ["canhoto"])) === 0) faltas.push("canhoto");
+  }
+  return faltas;
+}
+
+// Depois da leitura: pergunta so o que falta; com tudo certo, manda o resumo
+async function seguirIA(sol: any, ambiguos: any[] = []) {
+  const wa = sol.wa_id;
+  if (ambiguos.length) {
+    return listaOpcoes(wa, "🏪 Achei mais de um cliente parecido. Qual destes? 👇", "Escolher cliente",
+      [...ambiguos.slice(0, 9).map((c: any) => ({
+        id: `cli:${sol.id}:${c.id}`, title: c.razao_social,
+        description: `Cód. ${c.codigo_cliente}${c.cidade ? " · " + c.cidade : ""}${c.razao_social.length > 24 ? " · " + c.razao_social : ""}`,
+      })), { id: `cli:${sol.id}:manual`, title: "Não está na lista" }]);
+  }
+  const falta = await pendenciasIA(sol, await itensDa(sol.id));
+  if (falta[0] === "cliente") return texto(wa, "🏪 Faltou o *cliente*. Fale ou escreva o nome ou o código.");
+  if (falta[0] === "motivo") return perguntar({ ...sol, etapa: "motivo" });
+  if (falta[0] === "tipo") return perguntar({ ...sol, etapa: "tipo" });
+  if (falta[0] === "nf") return texto(wa, "🧾 Faltou o *número da nota fiscal*. Pode mandar só os números (ou uma foto da nota).");
+  if (falta[0] === "carga") return perguntar({ ...sol, etapa: "carga" });
+  if (falta[0] === "itens") return texto(wa, "📝 Faltou dizer *quais itens voltaram* e a quantidade. Pode ser por áudio.");
+  if (falta[0] === "nfd" || falta[0] === "acerto") return perguntar({ ...sol, etapa: falta[0] });
+  if (falta[0] === "fotos") {
+    const m = await motivo(sol.motivo_codigo);
+    const qtd = await contarAnexos(sol.id, ["foto_produto"]);
+    return texto(wa, `📷 Faltam *fotos do produto*${m?.orientacao_fotos ? " (" + m.orientacao_fotos + ")" : ""}. Para *${m?.nome ?? "este motivo"}* precisa de pelo menos *${m?.min_fotos}*. Recebidas: ${qtd}.`);
+  }
+  if (falta[0] === "canhoto") {
+    return botoes(wa, "🧾 Falta a *foto do canhoto* (ou da nota) assinado. Mande a foto ou toque no botão.",
+      [[`can_nao:${sol.id}`, "Não tenho canhoto"]]);
+  }
+  await atualizarSol(sol.id, { etapa: "ia_revisao", corrigindo: false });
+  await texto(wa, await montarResumo(sol));
+  return botoes(wa, "*Está tudo certo?*",
+    [[`env:${sol.id}`, "✅ Enviar ao SAC"], [`corr:${sol.id}`, "✏️ Corrigir"], [`canc:${sol.id}`, "❌ Cancelar"]]);
+}
+
+// ---------------------------------------------------------------------------
 // Webhook
 // ---------------------------------------------------------------------------
 // So entra (e so e gravado) o que e conversa com o bot. Conversa normal do
@@ -869,11 +1379,12 @@ async function relevanteDoMotorista(msg: any, waId: string): Promise<boolean> {
   if (vinc) {
     const { botao, txt } = lerMensagem(msg);
     if (vinc.pausado_em && (await emAndamento(vinc))) return FALA_COM_BOT_PAUSADO(botao, txt);
-    return !!(vinc.solicitacao_ativa_id || botao || PALAVRA_GATILHO(txt) || (await solEmColeta(vinc.motorista_id)));
+    return !!(vinc.solicitacao_ativa_id || botao || PALAVRA_GATILHO(txt) || SO_A_PALAVRA(txt) || (await solEmColeta(vinc.motorista_id)));
   }
   const { data: cad } = await db.from("whatsapp_cadastro").select("criado_em").eq("telefone_chave", chaveTelefone(waId)).maybeSingle();
   if (cad && Date.now() - new Date(cad.criado_em).getTime() < HORAS_ABANDONO * 3600e3) return true;
-  return PALAVRA_GATILHO(msg.text?.body ?? "");
+  const corpoTxt = msg.text?.body ?? "";
+  return PALAVRA_GATILHO(corpoTxt) || SO_A_PALAVRA(corpoTxt);
 }
 
 async function registrarEvento(id: string, campo: string, waId: string, tipo: string, payload: unknown): Promise<boolean> {
@@ -943,7 +1454,7 @@ Deno.serve(async (req) => {
   if (!chave || chaveUrl !== chave) return new Response("not found", { status: 404 });
 
   if (req.method === "GET" && url.searchParams.get("acao") === "status") {
-    return json({ ok: true, modo: SIMULACAO ? "simulacao" : "real", phone_number_id: await cfg("wa_phone_number_id") });
+    return json({ ok: true, modo: SIMULACAO ? "simulacao" : "real", ia: IA_ATIVA, transcricao: GROQ_KEY ? "groq" : OPENAI_KEY ? "openai" : false, phone_number_id: await cfg("wa_phone_number_id") });
   }
 
   if (req.method === "POST") {
