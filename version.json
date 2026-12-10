@@ -1,6 +1,7 @@
 {
-  "build": "motorista-da-viagem-7.28.1",
+  "build": "acerto-so-quem-viaja-7.28.2",
   "publicado_em": "2026-12-10",
+  "resumo_acerto_so_quem_viaja_7282": "7.28.2 - ACERTO SO COM MOTORISTA QUE VIAJA. O acerto do mes lista so motoristas de rota, rota fixa e carreta (transbordo). Quem esta como Nao faz viagem no cadastro sai da lista, do total, da impressao e do fechamento; se tiver carga no WinThor, aparece em Fora do fechamento. Sem migration.",
   "resumo_motorista_da_viagem_7281": "7.28.1 - MOTORISTA DA DEVOLUCAO VEM DA VIAGEM. A devolucao mostra o motorista do Controle de Viagens e acompanha a troca feita la; sem viagem, continua valendo o cadastro da carga. Antes a DEV-367 ficava em N/A. Sem migration.",
   "resumo_torre_graficos_7280": "7.28.0 - TORRE DE CONTROLE COM GRAFICOS. As 6 telas da TV ganharam graficos de evolucao por dia e por mes, roscas, medidores de meta e rankings, com numero em todos. Historico vem pronto do banco (tv__series), sem nome de pessoa e sem faturamento. Migration 106.",
   "resumo_torre_controle_tv_7270": "7.27.0 - TORRE DE CONTROLE NA TV. Pagina /tv com rodizio de telas (Rota, Frota, S.A.C., CD e escala, Hora extra e banco por setor, Metas), alertas fixos e atualizacao a cada 5 minutos. A TV mostra um codigo e ADMIN ou GESTOR libera em /tv/liberar. Recebe so um resumo de poucos KB. Migration 105.",
