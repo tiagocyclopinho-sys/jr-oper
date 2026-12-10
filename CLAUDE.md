@@ -12,7 +12,7 @@ partir do branch `main` do GitHub.
 - Toda entrega sobe a versão em 4 lugares: `js/config.js` (appVersion),
   `js/cloudStore.js` (CloudStore.BUILD), `sw.js` (CACHE_NAME) e `version.json`
   (build, publicado_em e um `resumo_...` novo no topo).
-- Migrations ficam em `database/migration_NN_*.sql` (próxima: 104).
+- Migrations ficam em `database/migration_NN_*.sql` (próxima: 105).
 - Conferir sintaxe com `node --check js/app.js` antes de entregar.
 
 ## Regras do usuário
@@ -600,6 +600,13 @@ partir do branch `main` do GitHub.
   peso/valor/entregas e solta a viagem; linha sem `matriz_id` sai da escala; viagem sem
   hora de saída vai para `db.deleteViagem` (lógica); viagem que já saiu, e transbordo que leva
   rota que já saiu, ficam intactos. Grava LIMPAR_FECHAMENTO em audit_logs.
+- Pull × envio (7.26.1): os hashes do pull só entram no mapa junto com a troca de
+  `db.data` (`_efetivarHashesDoPull`). Não voltar a gravar o mapa dentro de
+  `_mesclarPorRegistro`: um envio no meio do pull reenviava a cópia velha (inativado
+  voltava a ativo). Teste: `testes/08_envio_no_meio_do_pull.js`.
+- motoristas, ajudantes e veiculos têm `atualizado_em` e a guarda `jr_guarda_cadastro`
+  (migration 104): pela API, reativar, limpar desligamento ou desfazer exclusão exige
+  carimbo mais novo. Toda edição passa por `carimbarEdicao`.
 - SQL que mexe em escala_* (ou qualquer tabela com a guarda de carimbo):
   `atualizado_em = (now() AT TIME ZONE 'America/Sao_Paulo')`, NUNCA `now()`
   puro. O app grava hora de Brasília; um carimbo em UTC fica 3 h no futuro e
