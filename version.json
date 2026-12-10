@@ -1,6 +1,7 @@
 {
-  "build": "torre-graficos-7.28.0",
+  "build": "motorista-da-viagem-7.28.1",
   "publicado_em": "2026-12-10",
+  "resumo_motorista_da_viagem_7281": "7.28.1 - MOTORISTA DA DEVOLUCAO VEM DA VIAGEM. A devolucao mostra o motorista do Controle de Viagens e acompanha a troca feita la; sem viagem, continua valendo o cadastro da carga. Antes a DEV-367 ficava em N/A. Sem migration.",
   "resumo_torre_graficos_7280": "7.28.0 - TORRE DE CONTROLE COM GRAFICOS. As 6 telas da TV ganharam graficos de evolucao por dia e por mes, roscas, medidores de meta e rankings, com numero em todos. Historico vem pronto do banco (tv__series), sem nome de pessoa e sem faturamento. Migration 106.",
   "resumo_torre_controle_tv_7270": "7.27.0 - TORRE DE CONTROLE NA TV. Pagina /tv com rodizio de telas (Rota, Frota, S.A.C., CD e escala, Hora extra e banco por setor, Metas), alertas fixos e atualizacao a cada 5 minutos. A TV mostra um codigo e ADMIN ou GESTOR libera em /tv/liberar. Recebe so um resumo de poucos KB. Migration 105.",
   "resumo_inativos_nao_voltam_7261": "7.26.1 - CADASTRO INATIVADO NAO VOLTA MAIS. Motorista e ajudante inativados voltavam a aparecer porque outro aparelho, ao salvar algo enquanto baixava os dados, reenviava a copia antiga do cadastro. O envio no meio do download agora manda so o que foi editado naquele aparelho (vale para todas as tabelas sincronizadas). Motoristas, ajudantes e veiculos ganharam data de atualizacao, e o banco recusa copia antiga que tente reativar, limpar o desligamento ou desfazer exclusao (migration 104). Elinaldo, Nanderson, Lucas Gomes e Lucas Carlos reinativados.",
