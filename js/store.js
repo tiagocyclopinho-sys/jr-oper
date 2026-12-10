@@ -1624,7 +1624,12 @@ class Store {
         ...d,
         carga_numero: carga.numero_carga || d.carga_numero || 'N/A',
         carga_rota: carga.rota || carga.rota_nome || d.rota_nome || 'N/A',
-        motorista_nome: motorista.nome || 'N/A',
+        // Motorista tambem segue a viagem (7.28.1, DEV-367): trocar o nome no
+        // Controle de Viagens nao mexe em cargas.motorista_id, e o card ficava
+        // em N/A. Sem viagem, ou viagem sem motorista, vale o cadastro.
+        motorista_nome: (viagemDaCarga && jrEhPessoa(viagemDaCarga.motorista))
+          ? String(viagemDaCarga.motorista).trim()
+          : (motorista.nome || 'N/A'),
         // ajudante_nome continua existindo e continua sendo UM nome: e o que
         // relatorios, exportacoes e Power BI leem hoje, e nada disso muda de
         // formato. O segundo ajudante vive em "ajudantes", ao lado.
