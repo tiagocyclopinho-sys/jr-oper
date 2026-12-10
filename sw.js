@@ -8,7 +8,7 @@
 // APAGAR o cache da versao anterior, entao nenhum aparelho fica servindo um
 // js/app.js velho quando abrir sem sinal. Trocar o byte do sw.js e tambem o
 // que faz o navegador reinstalar o service worker.
-const CACHE_NAME = 'jr-oper-v7.26.1';
+const CACHE_NAME = 'jr-oper-v7.27.0';
 
 // Arquivos que serão salvos para funcionar offline
 const FILES_TO_CACHE = [
@@ -103,6 +103,8 @@ self.addEventListener('fetch', (event) => {
   if (new URL(event.request.url).pathname.startsWith('/banco-horas')) return;
   // 7.10.0: o acerto de motoristas (/acerto, com login) tambem fica fora.
   if (new URL(event.request.url).pathname.startsWith('/acerto')) return;
+  // 7.27.0: a torre de controle (/tv) tambem: numero velho de cache nao pode ir para a TV.
+  if (/^\/tv(\/|$)/.test(new URL(event.request.url).pathname)) return;
 
   event.respondWith(
     fetchComTimeout(event.request)

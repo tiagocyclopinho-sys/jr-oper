@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Torre de Controle · JR</title>
+<!--
+  TORRE DE CONTROLE NA TV (7.27.0, 10/12/2026)
+  - Recebe so o resumo pronto de tv_resumo() (migration 105), a cada 5 minutos.
+  - Navegador de TV costuma ser antigo: sem CSS grid, variavel CSS, flex gap,
+    fetch, async, "?." ou "??". Manter assim.
+  - A hora vem do banco: o relogio da TV pode estar errado.
+  - Controle remoto: setas trocam de tela, OK pausa e continua.
+-->
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 1vw; }
+body { background: #0B1626; color: #F2F6FB; font-family: Arial, Helvetica, sans-serif; height: 100vh; overflow: hidden; cursor: none; }
+.f { display: -webkit-box; display: -webkit-flex; display: flex; }
+.col { -webkit-flex-direction: column; flex-direction: column; }
+.x { -webkit-flex: 1 1 0%; flex: 1 1 0%; min-width: 0; min-height: 0; }
+.meio { -webkit-align-items: center; align-items: center; }
+#app { height: 100vh; padding: 1.6rem 2rem 1.2rem; }
+header { height: 4.6rem; }
+header img { height: 3.6rem; margin-right: 1.6rem; }
+header h1 { font-size: 2.6rem; }
+#pontos span { display: inline-block; width: .9rem; height: .9rem; border-radius: 50%; background: #2C4262; margin-left: .7rem; }
+#pontos span.on { background: #5AA9FF; }
+#hora { font-size: 3rem; font-weight: bold; margin-left: 2.4rem; }
+#sub { font-size: 1.25rem; color: #A9BAD0; margin-top: .2rem; }
+#queda { display: none; background: #C62828; font-size: 1.7rem; font-weight: bold; text-align: center; padding: .6rem; border-radius: .5rem; margin-bottom: .8rem; }
+#tela { margin-top: .9rem; }
+.kpis { margin: 0 -.5rem 1rem; }
+.kpi { background: #14253D; border-radius: .7rem; margin: 0 .5rem; padding: 1rem 1.3rem; border-left: .5rem solid #35547F; }
+.kpi b { display: block; font-size: 4.2rem; line-height: 1.05; }
+.kpi span { font-size: 1.4rem; color: #C6D4E6; }
+.kpi.bom { border-color: #35C27A; } .kpi.at { border-color: #FFB733; } .kpi.ruim { border-color: #FF5A52; }
+.kpi.ruim b { color: #FF8A84; } .kpi.at b { color: #FFCB66; } .kpi.bom b { color: #6FE0A4; }
+.par { margin: 0 -.5rem; }
+.bloco { background: #14253D; border-radius: .7rem; margin: 0 .5rem; padding: 1rem 1.3rem; overflow: hidden; }
+.bloco h2 { font-size: 1.6rem; color: #9CC9FF; margin-bottom: .6rem; }
+table { width: 100%; border-collapse: collapse; }
+th { font-size: 1.2rem; color: #A9BAD0; text-align: left; font-weight: normal; padding: .15rem .5rem .35rem 0; }
+td { font-size: 1.65rem; padding: .52rem .5rem .52rem 0; border-top: 1px solid #263B59; white-space: nowrap; }
+.gr td { font-size: 2.3rem; padding-top: .75rem; padding-bottom: .75rem; } .gr th { font-size: 1.5rem; }
+.d { text-align: right; }
+.ruim { color: #FF8A84; } .at { color: #FFCB66; } .bom { color: #6FE0A4; } .fr { color: #A9BAD0; }
+.kpi.ruim, .kpi.at, .kpi.bom { color: #F2F6FB; }
+.vazio { font-size: 1.6rem; color: #A9BAD0; padding: 1rem 0; }
+.barra { height: 1.5rem; background: #263B59; border-radius: .4rem; position: relative; overflow: hidden; }
+.barra i { position: absolute; left: 0; top: 0; bottom: 0; background: #4C9BEF; }
+.barra i.e { background: #35C27A; } .barra i.r { background: #FF5A52; }
+.setor { margin-bottom: 1.1rem; } .setor p { font-size: 1.5rem; margin-bottom: .35rem; }
+.dia { text-align: center; -webkit-justify-content: flex-end; justify-content: flex-end; }
+.dia b { font-size: 1.5rem; } .dia i { display: block; background: #4C9BEF; margin: .25rem .35rem; border-radius: .25rem .25rem 0 0; } .dia span { font-size: 1.1rem; color: #A9BAD0; }
+footer { margin-top: 1rem; height: 4.4rem; background: #1B2F4C; border-radius: .7rem; padding: 0 1.3rem; overflow: hidden; }
+footer .al { font-size: 1.4rem; font-weight: bold; padding-right: 1.4rem; overflow: hidden; max-height: 3.6rem; }
+footer .al:before { content: ''; display: inline-block; width: .9rem; height: .9rem; border-radius: 50%; background: #FFB733; margin-right: .7rem; }
+footer .al.g:before { background: #FF5A52; } footer .al.ok:before { background: #35C27A; }
+#parear { text-align: center; padding-top: 8vh; }
+#parear h1 { font-size: 3.4rem; } #parear p { font-size: 2rem; color: #C6D4E6; margin-top: 2rem; line-height: 1.5; }
+#codigo { font-size: 11rem; font-weight: bold; letter-spacing: 1.4rem; color: #FFCB66; margin: 2.5rem 0 1rem; }
+</style>
+</head>
+<body>
+<div id="parear" style="display:none">
+  <h1>Torre de Controle JR</h1>
+  <div id="codigo">······</div>
+  <p id="pmsg">No celular, abra <b id="end"></b><br>entre com seu login do JR-Oper e digite este código.</p>
+</div>
+<div id="app" class="f col" style="display:none">
+  <header class="f meio">
+    <img src="/public/logo_jr_branca.png" alt="">
+    <div class="x"><h1 id="titulo"></h1><div id="sub"></div></div>
+    <div id="pontos"></div><div id="hora"></div>
+  </header>
+  <div id="queda"></div>
+  <div id="tela" class="x f col"></div>
+  <footer class="f meio" id="alertas"></footer>
+</div>
+<script src="/js/config.js"></script>
+<script>
+(function () {
+  'use strict';
+  var SB = window.JR_CONFIG.supabase;
+  var ATUALIZA_MS = 5 * 60 * 1000;      // busca o resumo
+  var AVISA_MS = 15 * 60 * 1000;        // sem resposta ha tanto tempo: tarja vermelha
+  var RECARREGA_MS = 6 * 3600 * 1000;   // recarrega a pagina (versao nova e memoria da TV)
+  var CHAVE = 'jr_tv_token';
+  var token = null, D = null, cfg = { telas: [], segundos: 25 }, atual = -1, pausado = false;
+  var ultimoOk = 0, desvio = 0, inicio = Date.now(), giro = null, espera = null;
+  function el(i) { return document.getElementById(i); }
+  function guardar(t) { token = t; try { if (t) localStorage.setItem(CHAVE, t); else localStorage.removeItem(CHAVE); } catch (e) { /* TV sem memoria: pede codigo ao religar */ } }
+  try { token = localStorage.getItem(CHAVE); } catch (e) { token = null; }
+
+  function rpc(fn, args, ok, falha) {
+    var x = new XMLHttpRequest();
+    x.open('POST', SB.url + '/rest/v1/rpc/' + fn, true);
+    x.timeout = 30000;
+    x.setRequestHeader('apikey', SB.anonKey);
+    x.setRequestHeader('Authorization', 'Bearer ' + SB.anonKey);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.onload = function () {
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) { j = null; }
+      if (x.status >= 200 && x.status < 300 && j) ok(j); else falha();
+    };
+    x.onerror = falha; x.ontimeout = falha;
+    x.send(JSON.stringify(args || {}));
+  }
+
+  // ---------------------------------------------------------------- formatos
+  function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function num(v, c) {
+    if (v === null || v === undefined || isNaN(v)) return '—';
+    var p = Number(v).toFixed(c || 0).split('.');
+    return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : '');
+  }
+  function pct(v, c) { return v === null || v === undefined ? '—' : num(v * 100, c) + '%'; }
+  function hhmm(h) { var m = Math.round(Math.abs(h || 0) * 60); return (h < 0 && m ? '-' : '') + Math.floor(m / 60) + ':' + dois(m % 60); }
+  function dm(s) { return s ? s.slice(8, 10) + '/' + s.slice(5, 7) : '—'; }
+  function quando(s) { return s ? (s.slice(0, 10) === D.agora.slice(0, 10) ? 'hoje ' : dm(s) + ' ') + s.slice(11, 16) : 'sem previsão'; }
+  function tempo(h) { return h < 48 ? Math.round(h) + ' h' : Math.floor(h / 24) + ' dias'; }
+  function corta(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function pl(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  // "2026-12-10T13:43:16" ja esta em Brasilia: trata como UTC para nao somar fuso
+  function ms(s) { var m = s.match(/(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/); return Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); }
+
+  function kpi(v, rot, cls) { return '<div class="kpi x ' + (cls || '') + '"><b>' + v + '</b><span>' + rot + '</span></div>'; }
+  function kpis(l) { return '<div class="kpis f">' + l.join('') + '</div>'; }
+  function bloco(t, h, peso) { return '<div class="bloco" style="-webkit-flex:' + (peso || 1) + ' 1 0%;flex:' + (peso || 1) + ' 1 0%;min-width:0"><h2>' + t + '</h2>' + h + '</div>'; }
+  function tabela(cab, linhas, vazio) {
+    if (!linhas.length) return '<div class="vazio">' + vazio + '</div>';
+    return '<table><tr>' + cab.map(function (c) { return '<th' + (c.charAt(0) === '>' ? ' class="d">' + c.slice(1) : '>' + c) + '</th>'; }).join('') + '</tr>' +
+      linhas.map(function (l) { return '<tr>' + l.map(function (c, i) { return '<td class="' + (cab[i].charAt(0) === '>' ? 'd ' : '') + ((c && c.c) || '') + '">' + (c && c.t !== undefined ? c.t : c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
+  }
+  function par(h) { return '<div class="par f x">' + h + '</div>'; }
+
+  // ---------------------------------------------------------------- telas
+  var TELAS = {
+    rota: { t: 'Rota hoje', f: function () {
+      var r = D.rota;
+      return kpis([
+        kpi(r.sairam_hoje + '<small style="font-size:2rem;color:#A9BAD0"> de ' + r.programadas_hoje + '</small>', 'Saíram hoje'),
+        kpi(r.em_rota, 'Em rota agora'),
+        kpi(r.atrasadas, 'Retorno atrasado', r.atrasadas ? 'ruim' : 'bom'),
+        kpi(r.retornaram_hoje, 'Retornaram hoje'),
+        kpi(r.reentregas, 'Reentregas pendentes', r.reentregas ? 'at' : 'bom')]) +
+      par(bloco('Próximos retornos', tabela(['Rota', 'Placa', 'Motorista', '>Previsão'], r.lista.slice(0, 8).map(function (v) {
+        return [esc(corta(v.rota, 24)), esc(v.placa), esc(corta(v.motorista, 12)), { t: quando(v.prev), c: v.atrasada ? 'ruim' : '' }];
+      }), 'Nenhuma viagem em rota.'), 3) +
+      bloco('Ocorrências em rota', tabela(['Veículo', 'Motivo', '>Há'], r.ocorrencias.map(function (o) {
+        return [esc(o.placa), { t: esc(corta(o.motivo, 18)), c: o.parado ? 'ruim' : '' }, tempo(o.h)];
+      }), 'Nenhuma em aberto.'), 2));
+    } },
+    frota: { t: 'Frota', f: function () {
+      var f = D.frota;
+      return kpis([
+        kpi(pct(f.total ? (f.total - f.retidos) / f.total : null, 0), 'Frota apta a rodar', f.total && f.retidos / f.total > 0.1 ? 'at' : 'bom'),
+        kpi(f.em_rota, 'Em rota'), kpi(f.livres, 'Livres'),
+        kpi(f.retidos, 'Retidos', f.retidos ? 'ruim' : 'bom'),
+        kpi(f.agendadas.length, 'Preventivas agendadas')]) +
+      par(bloco('Retidos', tabela(['Placa', 'Tipo', '>Parado há', '>Previsão'], f.lista.slice(0, 8).map(function (v) {
+        return [esc(v.placa), esc(corta(v.tipo, 16)), { t: pl(v.dias, 'dia', 'dias'), c: v.dias >= 3 ? 'ruim' : '' }, { t: v.prev ? dm(v.prev) : 'sem previsão', c: v.vencida ? 'ruim' : v.prev ? '' : 'at' }];
+      }), 'Nenhum veículo retido.'), 3) +
+      bloco('Por setor', f.setores.map(function (s) {
+        function p(n) { return (s.total ? n / s.total * 100 : 0) + '%'; }
+        return '<div class="setor"><p><b>' + esc(s.setor) + '</b> <span class="fr">' + s.em_rota + ' em rota · ' + s.livres + ' livres · ' + s.retidos + ' retidos</span></p><div class="barra"><i style="width:' + p(s.em_rota) + '"></i><i class="e" style="left:' + p(s.em_rota) + ';width:' + p(s.livres) + '"></i><i class="r" style="left:' + p(s.em_rota + s.livres) + ';width:' + p(s.retidos) + '"></i></div></div>';
+      }).join('') + (f.agendadas.length ? '<h2 style="margin-top:1.2rem">Agendadas</h2>' + tabela(['Placa', 'Local', '>Dia'], f.agendadas.slice(0, 3).map(function (a) { return [esc(a.placa), esc(corta(a.local || '—', 14)), dm(a.dia)]; }), '') : ''), 2));
+    } },
+    sac: { t: 'S.A.C. · Devoluções', f: function () {
+      var s = D.sac, mx = Math.max.apply(null, s.dias.map(function (x) { return x.n; }).concat([1]));
+      return kpis([
+        kpi(s.abertas_hoje, 'Abertas hoje'),
+        kpi(s.em_analise, 'Em análise' + (s.analise_vencida ? ' · ' + pl(s.analise_vencida, 'vencida', 'vencidas') : ''), s.analise_vencida ? 'at' : 'bom'),
+        kpi(s.gestor, 'Na fila do gestor'),
+        kpi(s.gestor_vencida, 'Gestor fora do prazo', s.gestor_vencida ? 'ruim' : 'bom'),
+        kpi(s.fisico, 'Retorno físico pendente', s.fisico ? 'at' : 'bom')]) +
+      par(bloco('Mais atrasadas', tabela(['Protocolo', 'Etapa', 'Tipo', '>Passou do prazo'], s.lista.filter(function (x) { return x.passou > 0; }).slice(0, 8).map(function (x) {
+        return [esc(x.p), esc(x.etapa), esc(corta(x.erro, 22)), { t: num(x.passou) + ' h úteis', c: 'ruim' }];
+      }), 'Tudo dentro do prazo.'), 3) +
+      bloco('Abertas por dia', '<div class="f" style="height:20rem">' + s.dias.map(function (x) {
+        return '<div class="dia x f col"><b>' + x.n + '</b><i style="height:' + (x.n / mx * 14) + 'rem"></i><span>' + dm(x.d).slice(0, 2) + '</span></div>';
+      }).join('') + '</div>', 2));
+    } },
+    cd: { t: 'CD e escala', f: function () {
+      var c = D.cd, e = c.escala, sem = e.sem_motorista + e.sem_placa + e.retidas.length;
+      // hoje so aparece quando algum turno ja lancou
+      var dia = c.dias.filter(function (x) { return x.turnos.some(function (t) { return t.ok; }); })[0] || c.dias[0];
+      function soma(k) { return dia.turnos.reduce(function (t, x) { return t + (Number(x[k]) || 0); }, 0); }
+      var lanc = dia.turnos.filter(function (t) { return t.ok; }).length;
+      function cargas(r, p) { return { t: num(r) + ' de ' + num(p), c: Number(r) < Number(p) ? 'at' : '' }; }
+      return kpis([
+        kpi(lanc + ' de 3', 'Turnos lançados · ' + dm(dia.d), lanc < 3 ? 'at' : 'bom'),
+        kpi(num(soma('ekg') / 1000, 1) + ' t', 'Expedido em ' + dm(dia.d)),
+        kpi(num(soma('rkg') / 1000, 1) + ' t', 'Recebido em ' + dm(dia.d)),
+        kpi(e.linhas, 'Embarques na escala' + (e.d ? ' de ' + dm(e.d) : '')),
+        kpi(c.trocas_hoje, 'Trocas de veículo hoje')]) +
+      par(bloco('Resumo do CD · ' + dm(dia.d), tabela(['Turno', '>Expedição', '>Toneladas', '>Recebimento', '>Toneladas'], dia.turnos.map(function (t) {
+        var n = esc(t.turno.replace(' - FRIO', ' frio').replace('TURNO', 'turno').replace('SECO', 'Seco'));
+        return t.ok ? [n, cargas(t.er, t.ep), num(t.ekg / 1000, 1), cargas(t.rr, t.rp), num(t.rkg / 1000, 1)] : [n, { t: 'não lançado', c: 'at' }, '—', '—', '—'];
+      }), ''), 3) +
+      bloco('Próxima escala' + (e.d ? ' · ' + dm(e.d) : ''), e.d ? tabela(['Conferir', '>Linhas'], [
+        ['Sem motorista', { t: e.sem_motorista, c: e.sem_motorista ? 'ruim' : 'bom' }], ['Sem placa', { t: e.sem_placa, c: e.sem_placa ? 'ruim' : 'bom' }],
+        ['Sem ajudante', { t: e.sem_ajudante, c: e.sem_ajudante ? 'at' : 'bom' }], ['Com placa retida', { t: e.retidas.length, c: e.retidas.length ? 'ruim' : 'bom' }]], '') +
+        '<div class="vazio ' + (sem ? 'ruim' : 'bom') + '">' + (sem ? 'Escala com pendência.' : 'Motoristas e placas completos.') + '</div>' : '<div class="vazio">Ainda não montada.</div>', 2));
+    } },
+    he: { t: 'Hora extra e banco de horas', f: function () {
+      var h = D.he;
+      if (!h || !h.setores) return '<div class="vazio">Nenhum arquivo do RH recebido.</div>';
+      function s(k) { return h.setores.reduce(function (t, x) { return t + Number(x[k]); }, 0); }
+      var fora = h.setores.filter(function (x) { return x.banco + x.h55 > x.meta; }).length;
+      return kpis([
+        kpi(hhmm(s('banco')), 'Banco a pagar (saldo positivo)'), kpi(hhmm(s('h55')), 'Extra 55%'), kpi(hhmm(s('h100')), 'Extra 100%'),
+        kpi(hhmm(s('devendo')), 'Banco negativo'), kpi(fora, 'Setores acima da meta', fora ? 'ruim' : 'bom')]) +
+      par(bloco('Por setor · competência ' + h.periodo.slice(5) + '/' + h.periodo.slice(0, 4) + ' · arquivo do RH de ' + dm(h.dia),
+        tabela(['Setor', '>Banco +', '>Extra 55%', '>Banco + 55%', '>Meta', '>Uso da meta', '>Extra 100%', '>Banco −'], h.setores.map(function (x) {
+          var t = x.banco + x.h55, u = t / x.meta;
+          return [esc(x.setor), hhmm(x.banco), hhmm(x.h55), { t: '<b>' + hhmm(t) + '</b>' }, x.meta + ' h', { t: pct(u, 0), c: u > 1 ? 'ruim' : u > 0.8 ? 'at' : 'bom' }, hhmm(x.h100), { t: hhmm(x.devendo), c: 'fr' }];
+        }), '')));
+    } },
+    metas: { t: 'Metas do mês', f: function () {
+      var m = D.metas;
+      function l(nome, v, txt, meta, ok) { return [nome, { t: '<b>' + txt + '</b>', c: v === null ? 'fr' : ok ? 'bom' : 'ruim' }, meta, { t: v === null ? 'sem dado' : ok ? 'Na meta' : 'Fora da meta', c: v === null ? 'fr' : ok ? 'bom' : 'ruim' }]; }
+      // limites: os mesmos de metasOficiais (js/visaoOperacao.js)
+      return par(bloco('Mês em andamento · Power BI de ' + (m.atualizado ? quando(m.atualizado) : '—'), '<div class="gr">' + tabela(['Indicador', '>Realizado', '>Meta', '>Situação'], [
+        l('Corte sobre o faturado', m.corte_pct, pct(m.corte_pct, 3), '≤ 0,100%', m.corte_pct <= 0.001),
+        l('Corte no período (desde ' + dm(m.corte_de) + ')', m.corte, 'R$ ' + num(m.corte), '≤ R$ 30.000', m.corte <= 30000),
+        l('Devolução sobre o faturado', m.dev_pct, pct(m.dev_pct, 2), '≤ 0,20%', m.dev_pct <= 0.002),
+        l('Motor ocioso (até ' + dm(m.ocioso_ate) + ')', m.ocioso, num(m.ocioso), '≤ 500', m.ocioso <= 500),
+        l('Alertas com motorista identificado', m.identificadas, pct(m.identificadas, 1), '≥ 80%', m.identificadas >= 0.8),
+        l('Despesa de cartão', m.despesa, m.despesa === null ? '—' : 'R$ ' + num(m.despesa), '≤ R$ 75.000', m.despesa <= 75000)], '') + '</div>' +
+        '<div class="vazio">Peso entregue no mês: <b>' + (m.peso === null ? '—' : num(m.peso / 1000) + ' t') + '</b></div>'));
+    } }
+  };
+
+  // Os 3 mais urgentes, nesta ordem. g = grave (vermelho)
+  function alertas() {
+    var a = [], r = D.rota, s = D.sac, f = D.frota, e = D.cd.escala;
+    function p(t, g) { a.push({ t: t, g: g }); }
+    r.ocorrencias.filter(function (o) { return o.parado; }).slice(0, 2).forEach(function (o) { p('Parado em rota: ' + o.placa + ', há ' + tempo(o.h), 1); });
+    if (r.atrasadas) p(pl(r.atrasadas, 'viagem com retorno atrasado', 'viagens com retorno atrasado'), 1);
+    if (e.sem_motorista || e.sem_placa) p('Escala de ' + dm(e.d) + ': ' + pl(e.sem_motorista + e.sem_placa, 'falta', 'faltas') + ' de motorista ou placa', 1);
+    if (e.retidas.length) p('Escala de ' + dm(e.d) + ' com placa retida: ' + e.retidas.join(', '), 1);
+    if (s.gestor_vencida) p(pl(s.gestor_vencida, 'devolução fora do prazo', 'devoluções fora do prazo') + ' no gestor', 1);
+    if (s.analise_vencida) p(pl(s.analise_vencida, 'análise fora do prazo', 'análises fora do prazo') + ' no S.A.C.');
+    if (r.sem_retorno) p(pl(r.sem_retorno, 'viagem sem retorno lançado', 'viagens sem retorno lançado'));
+    if (f.retido_rodando.length) p('Retido no sistema, mas em viagem: ' + f.retido_rodando.join(', '));
+    f.lista.filter(function (x) { return x.vencida; }).slice(0, 1).forEach(function (x) { p('Previsão de liberação vencida: ' + x.placa); });
+    if (f.a_validar) p(pl(f.a_validar, 'retenção aguarda', 'retenções aguardam') + ' validação da oficina');
+    if (s.fisico) p(pl(s.fisico, 'retorno físico pendente', 'retornos físicos pendentes'));
+    return a.slice(0, 3);
+  }
+
+  // ---------------------------------------------------------------- rodizio
+  function telas() { return cfg.telas.filter(function (t) { return TELAS[t]; }); }
+  function desenhar() {
+    var l = telas(), id = l[atual];
+    if (!D || !id) return;
+    el('titulo').textContent = TELAS[id].t;
+    try { el('tela').innerHTML = TELAS[id].f(); }
+    catch (e) { el('tela').innerHTML = '<div class="vazio">Não foi possível montar esta tela.</div>'; }
+    el('pontos').innerHTML = l.length > 1 ? l.map(function (t, i) { return '<span class="' + (i === atual ? 'on' : '') + '"></span>'; }).join('') : '';
+  }
+  function ir(n) { var t = telas().length; if (!t) return; atual = (atual + n + t) % t; desenhar(); programar(); }
+  function programar() { clearTimeout(giro); if (!pausado && telas().length > 1) giro = setTimeout(function () { ir(1); }, cfg.segundos * 1000); }
+
+  function relogio() {
+    if (!D) return;
+    var d = new Date(Date.now() + desvio), velho = Date.now() - ultimoOk;
+    el('hora').textContent = dois(d.getUTCHours()) + ':' + dois(d.getUTCMinutes());
+    el('sub').textContent = 'Atualizado às ' + D.agora.slice(11, 16) + (cfg.nome ? ' · ' + cfg.nome : '') + (pausado ? ' · PAUSADO (OK continua)' : '');
+    el('queda').style.display = velho > AVISA_MS ? 'block' : 'none';
+    el('queda').textContent = 'SEM CONEXÃO: números parados há ' + Math.floor(velho / 60000) + ' minutos';
+    // so recarrega com a rede respondendo, para a TV nao ficar em pagina de erro
+    if (Date.now() - inicio > RECARREGA_MS && velho < ATUALIZA_MS) location.reload();
+  }
+
+  // ---------------------------------------------------------------- nuvem
+  function depois(t) { clearTimeout(espera); espera = setTimeout(buscar, t); }
+  function buscar() {
+    if (!token) { pedirCodigo(); return; }
+    rpc('tv_resumo', { p_token: token }, function (j) {
+      if (j.situacao === 'CANCELADA') { guardar(null); D = null; pedirCodigo(); return; }
+      if (j.situacao === 'AGUARDANDO') { if (!el('codigo').getAttribute('data-c')) { guardar(null); pedirCodigo(); } else depois(5000); return; }
+      if (!j.dados) { depois(30000); return; }
+      D = j.dados; ultimoOk = Date.now(); desvio = ms(D.agora) - Date.now();
+      var antes = cfg.telas.join();
+      cfg = { telas: j.telas, segundos: j.segundos, nome: j.nome };
+      el('codigo').removeAttribute('data-c');
+      el('parear').style.display = 'none'; el('app').style.display = '';
+      var a = alertas();
+      el('alertas').innerHTML = a.length ? a.map(function (x) { return '<div class="al x ' + (x.g ? 'g' : '') + '">' + esc(x.t) + '</div>'; }).join('') : '<div class="al ok x">Nenhum alerta no momento</div>';
+      if (atual < 0 || antes !== cfg.telas.join()) { atual = 0; programar(); }
+      desenhar(); relogio(); depois(ATUALIZA_MS);
+    }, function () { depois(30000); });
+  }
+  function pedirCodigo() {
+    clearTimeout(giro); atual = -1;
+    el('app').style.display = 'none'; el('parear').style.display = '';
+    el('end').textContent = location.host + '/tv/liberar';
+    rpc('tv_solicitar', {}, function (j) {
+      if (!j.codigo) { el('codigo').textContent = '······'; depois(60000); return; }
+      guardar(j.token);
+      el('codigo').textContent = j.codigo; el('codigo').setAttribute('data-c', '1');
+      depois(5000);
+    }, function () { el('codigo').textContent = 'sem rede'; depois(15000); });
+  }
+
+  document.onkeydown = function (ev) {
+    var k = ev.keyCode;
+    if (k === 39) ir(1); else if (k === 37) ir(-1);
+    else if (k === 13) { pausado = !pausado; programar(); relogio(); }
+  };
+  // pede para a TV nao apagar a tela, quando o navegador souber fazer isso
+  function acordada() { try { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').then(function () {}, function () {}); } catch (e) { /* sem suporte */ } }
+  document.addEventListener('visibilitychange', acordada);
+  acordada();
+  setInterval(relogio, 1000);
+  buscar();
+})();
+</script>
+</body>
+</html>

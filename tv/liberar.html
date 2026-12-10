@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Liberar TV · JR</title>
+<!-- Libera, ajusta e cancela as TVs da Torre de Controle (7.27.0, migration 105).
+     Login do JR-Oper; so ADMIN e GESTOR. A sessao fica so nesta aba. -->
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #0B1626; color: #F2F6FB; font: 16px Arial, sans-serif; }
+main { max-width: 460px; margin: 0 auto; padding: 20px 16px 40px; }
+h1 { font-size: 22px; } h2 { font-size: 17px; margin: 0 0 12px; color: #9CC9FF; }
+form, .cx { background: #14253D; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+label { display: block; margin-bottom: 12px; font-size: 14px; color: #C6D4E6; }
+input[type=text], input[type=password], input[type=number] { width: 100%; margin-top: 5px; padding: 12px; font-size: 17px; border: 1px solid #35547F; border-radius: 7px; background: #0B1626; color: #fff; }
+#codigo { font-size: 28px; letter-spacing: 6px; text-transform: uppercase; text-align: center; }
+.op { display: flex; align-items: center; margin: 0; padding: 8px 0; font-size: 16px; color: #F2F6FB; }
+.op input { width: 20px; height: 20px; margin: 0 10px 0 0; }
+fieldset { border: 0; padding: 0; margin: 0 0 12px; } legend { font-size: 14px; color: #C6D4E6; padding: 0; }
+button { width: 100%; padding: 13px; font-size: 17px; font-weight: bold; border: 0; border-radius: 7px; background: #2E78D2; color: #fff; }
+button:disabled { opacity: .5; }
+button.sec { width: auto; background: #2C4262; font-size: 14px; padding: 10px 14px; margin: 10px 8px 0 0; } button.per { background: #A32A2A; }
+#msg { min-height: 22px; margin: 0 0 12px; color: #FFCB66; } #msg.ok { color: #6FE0A4; }
+.esc { display: none; } .fr { color: #A9BAD0; font-size: 14px; margin: 4px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Torre de Controle: TVs</h1>
+  <p id="msg" role="status"></p>
+  <form id="fLogin">
+    <h2>Entre com seu login do JR-Oper</h2>
+    <label>Login<input type="text" id="login" autocomplete="username" autocapitalize="none" required></label>
+    <label>Senha<input type="password" id="senha" autocomplete="current-password" required></label>
+    <button>Entrar</button>
+  </form>
+  <div id="painel" class="esc">
+    <form id="fTv">
+      <h2 id="tit">Liberar uma TV</h2>
+      <label id="lCod">Código que aparece na TV<input type="text" id="codigo" maxlength="6" autocomplete="off"></label>
+      <label>Nome da TV<input type="text" id="nome" maxlength="40" placeholder="Sala da logística" required></label>
+      <fieldset><legend>Telas que ela mostra</legend><div id="telas"></div></fieldset>
+      <label>Segundos em cada tela<input type="number" id="seg" min="10" max="300" value="25" required></label>
+      <button id="bSalvar">Liberar TV</button>
+      <button type="button" class="sec esc" id="bNovo">Voltar para liberar outra</button>
+    </form>
+    <div class="cx"><h2>TVs liberadas</h2><div id="lista"></div></div>
+  </div>
+</main>
+<script src="/js/config.js"></script>
+<script>
+(function () {
+  'use strict';
+  const SB = window.JR_CONFIG.supabase, $ = (i) => document.getElementById(i);
+  const TELAS = [['rota', 'Rota hoje'], ['frota', 'Frota'], ['sac', 'S.A.C.'], ['cd', 'CD e escala'], ['he', 'Hora extra e banco'], ['metas', 'Metas do mês']];
+  const ERROS = {
+    LOGIN_INVALIDO: 'Login ou senha não conferem.', LOGIN_AMBIGUO: 'Esse nome serve para mais de uma pessoa. Use o e-mail.',
+    BLOQUEADO: 'Muitas tentativas. Espere 15 minutos.', SEM_PERMISSAO: 'Só administrador ou gestor libera TV.',
+    SESSAO_INVALIDA: 'Sua sessão terminou. Entre de novo.', CODIGO: 'Código não encontrado. Confira na TV: ele muda a cada 30 minutos.',
+    NOME: 'Dê um nome para a TV.', TELAS: 'Marque pelo menos uma tela.',
+  };
+  let sessao = null, editando = null, tvs = [];
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const msg = (t, ok) => { $('msg').textContent = t || ''; $('msg').className = ok ? 'ok' : ''; if (t) $('msg').scrollIntoView({ block: 'center' }); };
+
+  async function rpc(fn, args) {
+    let r;
+    try {
+      r = await fetch(`${SB.url}/rest/v1/rpc/${fn}`, { method: 'POST', body: JSON.stringify(args),
+        headers: { apikey: SB.anonKey, Authorization: 'Bearer ' + SB.anonKey, 'Content-Type': 'application/json' } });
+    } catch (e) { throw new Error('Sem conexão. Tente de novo.'); }
+    const j = await r.json().catch(() => null);
+    const cod = r.ok ? j && j.erro : (j && j.message) || `Erro ${r.status}`;
+    if (cod) {
+      if (cod === 'SESSAO_INVALIDA' || cod === 'SEM_PERMISSAO') { sessao = null; $('painel').classList.add('esc'); $('fLogin').classList.remove('esc'); }
+      throw new Error(ERROS[cod] || cod);
+    }
+    return j;
+  }
+  // Trava o botao enquanto envia
+  async function enviar(bt, acao) {
+    bt.disabled = true; msg('');
+    try { await acao(); } catch (e) { msg(e.message); } finally { bt.disabled = false; }
+  }
+  const visto = (t) => { if (!t) return 'ainda não abriu'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 12 ? 'ligada agora' : 'vista em ' + new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); };
+
+  function formulario(tv) {
+    editando = tv ? tv.id : null;
+    $('tit').textContent = tv ? 'Ajustar ' + tv.nome : 'Liberar uma TV';
+    $('lCod').classList.toggle('esc', !!tv); $('bNovo').classList.toggle('esc', !tv);
+    $('bSalvar').textContent = tv ? 'Salvar' : 'Liberar TV';
+    $('codigo').value = ''; $('nome').value = tv ? tv.nome : ''; $('seg').value = tv ? tv.segundos : 25;
+    $('telas').innerHTML = TELAS.map(([k, n]) => `<label class="op"><input type="checkbox" value="${k}" ${!tv || tv.telas.includes(k) ? 'checked' : ''}>${n}</label>`).join('');
+  }
+  async function listar() {
+    tvs = await rpc('tv_listar', { p_sessao: sessao });
+    $('lista').innerHTML = tvs.length ? tvs.map((t) => `<div style="margin-bottom:18px"><b>${esc(t.nome)}</b>
+      <p class="fr">${visto(t.ultimo_acesso)} · ${TELAS.filter(([k]) => t.telas.includes(k)).map(([, n]) => n).join(', ')} · ${t.segundos} s</p>
+      <button type="button" class="sec" data-aj="${t.id}">Ajustar</button><button type="button" class="sec per" data-ca="${t.id}">Cancelar acesso</button></div>`).join('') : '<p class="fr">Nenhuma TV liberada.</p>';
+  }
+
+  $('fLogin').onsubmit = (ev) => { ev.preventDefault(); enviar(ev.target.querySelector('button'), async () => {
+    const j = await rpc('painel_sac_entrar', { p_login: $('login').value, p_senha: $('senha').value });
+    sessao = j.token; $('senha').value = '';
+    await listar(); formulario(null);
+    $('fLogin').classList.add('esc'); $('painel').classList.remove('esc');
+  }); };
+  $('fTv').onsubmit = (ev) => { ev.preventDefault(); enviar($('bSalvar'), async () => {
+    const telas = [...$('telas').querySelectorAll('input:checked')].map((i) => i.value), novo = !editando;
+    await rpc('tv_salvar', { p_sessao: sessao, p_codigo: $('codigo').value, p_id: editando, p_nome: $('nome').value, p_telas: telas, p_segundos: Number($('seg').value) });
+    await listar(); formulario(null);
+    msg(novo ? 'TV liberada. Ela abre em alguns segundos.' : 'Salvo. A TV muda na próxima atualização, em até 5 minutos.', true);
+  }); };
+  $('bNovo').onclick = () => formulario(null);
+  $('lista').onclick = (ev) => {
+    const b = ev.target, t = tvs.find((x) => String(x.id) === (b.dataset.aj || b.dataset.ca));
+    if (!t) return;
+    if (b.dataset.aj) { formulario(t); $('tit').scrollIntoView(); return; }
+    if (confirm(`Cancelar o acesso de "${t.nome}"? Ela volta a pedir código.`)) enviar(b, async () => { await rpc('tv_cancelar', { p_sessao: sessao, p_id: t.id }); await listar(); formulario(null); msg('Acesso cancelado.', true); });
+  };
+})();
+</script>
+</body>
+</html>

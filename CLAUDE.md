@@ -652,3 +652,13 @@ partir do branch `main` do GitHub.
   (`paBlocoGerencia`/`paAbaGerencia`) ficou só na impressão e no Excel — pedido do Tiago em 04/12.
 - 7.22.0: tela com larguras fixas e "ver mais" (4 linhas) em Por que/Como/Observação; status na linha
   (✔ Executar grava o Real; ↺ Reabrir apaga) e quadro de Status no cadastro. Status segue automático.
+
+## Torre de controle na TV (7.27.0, 10/12/2026)
+
+- `/tv` (tv/index.html) gira as telas rota, frota, sac, cd, he e metas; `/tv/liberar` (tv/liberar.html) libera por
+  código, com login do JR-Oper (ADMIN ou GESTOR). Banco: migration 105 (`tv_resumo`, `tv__dados`, `tv_dispositivos`).
+- A TV recebe só o resumo pronto (~6 KB) a cada 5 min. Nunca ler tabela direto na TV nem usar a sincronização do app.
+- Navegador de TV é antigo: sem CSS grid, variável CSS, flex gap, fetch, async, `?.` ou `??` em tv/index.html.
+- Fora da TV: hora extra por nome, condutas, faltas, valores por pessoa e faturamento em R$.
+- Metas repetidas no SQL e na página: ao mudar `metaHoraExtra`, `metasOficiais` ou `FERIADOS` em
+  js/visaoOperacao.js, mudar também na migration/`tv__dados`, `tv__horas_uteis` e tv/index.html.

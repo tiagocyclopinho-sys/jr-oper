@@ -6,6 +6,9 @@
     { "source": "/banco-horas/", "destination": "/banco-horas/index.html" },
     { "source": "/acerto", "destination": "/acerto/index.html" },
     { "source": "/acerto/", "destination": "/acerto/index.html" },
+    { "source": "/tv", "destination": "/tv/index.html" },
+    { "source": "/tv/", "destination": "/tv/index.html" },
+    { "source": "/tv/liberar", "destination": "/tv/liberar.html" },
     { "source": "/(.*)", "destination": "/$1" }
   ],
   "headers": [
