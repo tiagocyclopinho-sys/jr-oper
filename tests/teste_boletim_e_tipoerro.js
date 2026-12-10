@@ -144,7 +144,7 @@ secao('6. Tipo de Erro: saiu OUTRO, entrou ERRO CLIENTE');
 {
   ok(!TIPOS_ERRO.includes('OUTRO'), 'OUTRO não é mais oferecido');
   ok(TIPOS_ERRO.includes('ERRO CLIENTE'), 'ERRO CLIENTE está na lista');
-  ok(TIPOS_ERRO.length === 8, `a lista tem 8 categorias (tem ${TIPOS_ERRO.length})`);
+  ok(TIPOS_ERRO.length === 10, `a lista tem 10 categorias (tem ${TIPOS_ERRO.length})`);
 
   const ordenada = TIPOS_ERRO.slice().sort((a, b) => a.localeCompare(b, 'pt-BR'));
   ok(JSON.stringify(ordenada) === JSON.stringify(TIPOS_ERRO), 'a lista está em ordem alfabética');
