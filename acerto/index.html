@@ -454,16 +454,20 @@
   const reqAtivo = () => Number(String(mes).replace('-', '')) >= reqDesde();
   const mesReqParam = () => { const v = String(reqDesde()); return `${v.slice(0, 4)}-${v.slice(4, 6)}`; };
 
+  // So motorista de rota, rota fixa e carreta (transbordo) entra no acerto. "Nao faz viagem"
+  // no cadastro (Uso na escala) ficava na lista so pelos requisitos OK, R$ 1.600 cada (7.28.2).
+  const naoViaja = (fn, id) => fn === 'MOTORISTA' && D.motoristas.some((p) => p.id === id && p.uso_escala === 'NAO');
+
   async function carregarRequisitos() {
     if (!DM || DM.mes !== mes) DM = await rpc('acerto_dados_mes', { p_token: sessao.token, p_mes: mes });
     if (!DQ || DQ.mes !== mes) { DQ = await rpc('acerto_dados_requisitos', { p_token: sessao.token, p_mes: mes }); DQ.mes = mes; }
     const pessoas = [...DM.motoristas.map((p) => ({ funcao: 'MOTORISTA', id: p.id, nome: p.nome })), ...DM.ajudantes.map((p) => ({ funcao: 'AJUDANTE', id: p.id, nome: p.nome }))];
     const tolP = R.vigente(IDX, 'parametro', 'PRAZO_ROTA_TOLERANCIA_H', mes);
     REQS = window.AcertoRequisitos.montar({ ini: DQ.ini, fim: DQ.fim, dados: DQ, pessoas, toleranciaH: tolP && tolP.dados ? Number(tolP.dados.valor) : 15 });
-    // requisitos para o calculo: toda pessoa ativa entra (zero = OK)
+    // requisitos para o calculo: toda pessoa ativa que viaja entra (zero = OK)
     const out = {};
     [...DM.motoristas.map((p) => ['MOTORISTA', p]), ...DM.ajudantes.map((p) => ['AJUDANTE', p])].forEach(([fn, p]) => {
-      if (p.ativo === false) return;
+      if (p.ativo === false || naoViaja(fn, p.id)) return;
       const c = REQS.porPessoa[`${fn}:${p.id}`] || {};
       out[`${fn}:${p.id}`] = { req: { MANUTENCAO: 0, PNEUS: 0, SINISTRO: 0, CONSUMO: 0, PRAZO_ROTA: 0, CAIXA: 0, DEVOLUCAO: 0, FUSION: 0, PONTUALIDADE: 0, ...c } };
     });
@@ -576,7 +580,7 @@
     const cargasAcerto = DM.cargas.filter((c) => Number(c.codmotorista) !== codTerc);
     const terceiros = DM.cargas.length - cargasAcerto.length;
     RES = window.AcertoCalculo.calcular({ R, idx: IDX, mes, cargas: cargasAcerto, compras: DM.compras, nomes, requisitos, extras, ausencias });
-    RES.forEach((r) => { const c = cad[r.chave]; r.situacao = !c ? 'SEM_CADASTRO' : c.ativo === false ? 'DESLIGADO' : 'ATIVO'; });
+    RES.forEach((r) => { const c = cad[r.chave]; r.situacao = !c ? 'SEM_CADASTRO' : c.ativo === false ? 'DESLIGADO' : naoViaja(r.funcao, r.id) ? 'NAO_VIAJA' : 'ATIVO'; });
     // mes fechado: vale a foto gravada no fechamento, nao o calculo de hoje
     const fechado = DM.status && DM.status.status === 'FECHADO' && Array.isArray(DM.fechamento) ? DM.status : null;
     if (fechado) RES = DM.fechamento.map((x) => ({ ...x, situacao: 'ATIVO' }));
@@ -639,9 +643,9 @@
         ${f.funcao === 'MOTORISTA' ? `<td class="n">${brl(soma(vis, 'bonus'))}</td>` : ''}<td class="n">${brl(soma(vis, 'kpi'))}</td><td class="n">${brl(soma(vis, 'garantido'))}</td>
         <td class="n">${brl(soma(vis, 'ajuda'))}</td><td class="n">${brl(soma(vis, 'total'))}</td><td></td></tr></tfoot></table></div>
       ${fora.length ? `<h3>Fora do fechamento (${fora.length})</h3>
-        <p class="mut" style="margin-top:-4px">Desligado no cadastro do JR-Oper não entra no fechamento. Código sem cadastro é do WinThor (balcão, genérico) ou falta cadastrar.</p>
+        <p class="mut" style="margin-top:-4px">Desligado no cadastro do JR-Oper não entra no fechamento. Motorista marcado como "Não faz viagem" também não: se a carga é mesmo dele, corrija o Uso na escala no cadastro. Código sem cadastro é do WinThor (balcão, genérico) ou falta cadastrar.</p>
         <div class="rola"><table class="tab"><tbody>${fora.map((r) => `<tr class="clica apagada" data-p="${esc(r.chave)}"><td>${esc(r.nome)}</td>
-          <td>${r.situacao === 'DESLIGADO' ? '<span class="chip s">desligado</span>' : '<span class="chip a">sem cadastro no JR-Oper</span>'}</td>
+          <td>${r.situacao === 'DESLIGADO' ? '<span class="chip s">desligado</span>' : r.situacao === 'NAO_VIAJA' ? '<span class="chip a">não faz viagem no cadastro</span>' : '<span class="chip a">sem cadastro no JR-Oper</span>'}</td>
           <td class="n">${r.cargas} carga(s)</td><td class="n">${t3(r.peso_t)} t</td><td class="n">${brl(r.total)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 
     $('faF').onchange = (e) => { f.funcao = e.target.value; acertoMes(); };
