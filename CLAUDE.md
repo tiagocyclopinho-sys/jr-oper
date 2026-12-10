@@ -662,3 +662,11 @@ partir do branch `main` do GitHub.
 - Fora da TV: hora extra por nome, condutas, faltas, valores por pessoa e faturamento em R$.
 - Metas repetidas no SQL e na página: ao mudar `metaHoraExtra`, `metasOficiais` ou `FERIADOS` em
   js/visaoOperacao.js, mudar também na migration/`tv__dados`, `tv__horas_uteis` e tv/index.html.
+
+### Graficos da torre (7.28.0, 10/12/2026)
+
+- Pedido da gerencia: telas densas, com graficos. `tv__series()` (migration 106) devolve o historico em `dados.g`; se falhar, a TV segue com os numeros do momento e o grafico diz "Sem dado no periodo".
+- `tv/index.html`: `colunas`, `linha`, `barras`, `rosca` e `medidor` geram SVG. `graf()` reserva o lugar e `pintar()` desenha no tamanho medido do bloco. Nao ha biblioteca de grafico (navegador de TV antigo).
+- Toda marca leva o numero escrito. Seco e sempre laranja; vermelho so para situacao ruim.
+- Devolucao so em % e em notas, nunca em R$ (com a % daria para achar o faturamento). Retorno dentro da previsao nao conta o dia de hoje.
+- Graficos por dia das Metas e da Hora extra mostram so os ultimos 9 a 14 registros, para o numero ficar legivel de longe.
