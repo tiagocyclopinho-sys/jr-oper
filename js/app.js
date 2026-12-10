@@ -6140,6 +6140,7 @@ function imobilizacaoTocaPeriodo(iniMs, fimMs, de, ate) {
 // o campo obrigaria a reclassificar tudo de uma vez para conseguir salvar.
 // =============================================================================
 const TIPOS_ERRO = [
+  'AVARIA',              // 10/12/2026: só com as causas de CAUSAS_TIPO_AVARIA
   'ERRO CARREGAMENTO',
   'ERRO CLIENTE',
   'ERRO COMERCIAL',
@@ -6188,7 +6189,9 @@ const RESPONSAVEL_POR_TIPO_ERRO = {
   'ERRO COMERCIAL':         'TIAGO FERREIRA',
   'ERRO INDÚSTRIA':         'TIAGO FERREIRA',
   'ERRO CLIENTE':           'TIAGO FERREIRA',
-  'ERRO T.I.':              'TIAGO FERREIRA'
+  'ERRO T.I.':              'TIAGO FERREIRA',
+  // Sem responsável direto: é a própria operação (Tiago, 10/12/2026).
+  'AVARIA':                 'OPERAÇÃO'
   // ERRO CARREGAMENTO não entra aqui de propósito: sai do turno do
   // separador/conferente, em supervisorCarregamentoDaSecao().
   // OUTRO (categoria antiga) também não: não há a quem atribuir um registro
@@ -6369,6 +6372,22 @@ function exigeSeparadorConferente(tipoErro, separador, conferente) {
     `É pelo turno do separador e do conferente que o sistema sabe qual supervisor responde pela devolução ` +
     `(1º turno, 2º turno ou Seco). Sem esse nome, o gestor vê o erro e não vê de quem cobrar.\n\n` +
     `Selecione ${faltando.length > 1 ? 'os dois campos' : 'o campo'} e salve de novo.`
+  );
+  return false;
+}
+
+// TIPO AVARIA SÓ COM VENCIMENTO / TROCA OU QUEBRA DE PESO (Tiago, 10/12/2026).
+// É a perda da própria operação, sem responsável direto. As demais causas,
+// inclusive a causa raiz AVARIA, continuam no tipo de quem errou.
+// Chamada pelos mesmos DOIS caminhos de exigeSeparadorConferente().
+const CAUSAS_TIPO_AVARIA = ['QUEBRA DE PESO', 'VENCIMENTO / TROCA'];
+function causaPermiteTipoErro(tipoErro, causaRaiz) {
+  if (String(tipoErro || '').trim().toUpperCase() !== 'AVARIA') return true;
+  if (CAUSAS_TIPO_AVARIA.includes(String(causaRaiz || '').trim().toUpperCase())) return true;
+  alert(
+    `⚠️ O Tipo de Erro AVARIA só pode ser usado com a Causa Raiz ${CAUSAS_TIPO_AVARIA.join(' ou ')}.\n\n` +
+    `Causa Raiz selecionada: ${causaRaiz || '(nenhuma)'}.\n\n` +
+    `Corrija a Causa Raiz ou escolha outro Tipo de Erro e salve de novo.`
   );
   return false;
 }
@@ -10562,6 +10581,7 @@ async function handleSalvarEdicaoInvestigacao(e, id) {
   const edSep  = document.getElementById('ed-inv-sep').value;
   const edConf = document.getElementById('ed-inv-conf').value;
   if (!exigeSeparadorConferente(edErro, edSep, edConf)) return;
+  if (!causaPermiteTipoErro(edErro, document.getElementById('ed-inv-causa').value)) return;
 
   const dev = db.data.ocorrencias_devolucao.find(x => x.id == id);
   if (dev) {
@@ -10901,6 +10921,7 @@ async function handleInvestigacaoSubmit(e, devId) {
     return;
   }
   if (!exigeSeparadorConferente(erroSel, sepVal, confVal)) return;
+  if (!causaPermiteTipoErro(erroSel, causaVal)) return;
   if (!acaoVal.trim()) {
     alert('Por favor, descreva a Ação Tomada / Encaminhamento!');
     return;
