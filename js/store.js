@@ -2800,6 +2800,7 @@ class Store {
       alert('CNH já cadastrada para outro motorista!');
       return null;
     }
+    this.carimbarEdicao('motoristas', item);
     this.data.motoristas.push(item);
     this.save();
     return item;
@@ -2807,6 +2808,7 @@ class Store {
 
   addAjudante(cod_erp, nome) {
     const item = { id: cod_erp ? parseInt(cod_erp) : Date.now(), nome: nome.toUpperCase() };
+    this.carimbarEdicao('ajudantes', item);
     this.data.ajudantes.push(item);
     this.save();
     return item;
@@ -2814,6 +2816,7 @@ class Store {
 
   addVeiculo(placa, tipo, situacao, setor, uso_escala) {
     const item = { id: this.gerarIdUnico(), placa: placa.toUpperCase(), modelo: tipo, tipo: tipo.toUpperCase(), situacao: situacao || 'Ativo', setor: setor || null, uso_escala: uso_escala || 'ROTA' };
+    this.carimbarEdicao('veiculos', item);
     this.data.veiculos.push(item);
     this.save();
     return item;
@@ -6123,7 +6126,8 @@ Store.COLECOES_COM_ATUALIZADO_EM = new Set([
   'ocorrencias_cd', 'ocorrencias_colaborador', 'cortes_cd',  // 6.7.0, migration 44
   'usuarios',  // 15/09/2026, migration 46 — senha redefinida perdia para cache sujo
   'itens_avulsos_destinacao',  // 18/09/2026, migration 47 — caminho da foto perdia para cache sujo
-  'infracoes_relatorios', 'infracoes'  // 6.8.0, migration 48
+  'infracoes_relatorios', 'infracoes',  // 6.8.0, migration 48
+  'motoristas', 'ajudantes', 'veiculos'  // 7.26.1, migration 104 — inativado voltava a ativo
 ]);
 Store.COLECOES_COM_ATUALIZADO_POR = new Set(['ocorrencias_devolucao', 'ocorrencias_rota', 'reentregas',
   'infracoes_relatorios', 'infracoes']);  // 6.8.0, migration 48

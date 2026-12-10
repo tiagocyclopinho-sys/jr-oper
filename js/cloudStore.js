@@ -666,6 +666,13 @@ class CloudStore {
       data = data.map(r => r.criado_em ? r : Object.assign({}, r, { criado_em: r.atualizado_em || agoraIsoBrasilia() }));
     }
 
+    // CADASTRO SEM A CHAVE atualizado_em (cache anterior à migration 104): no
+    // upsert, coluna ausente mantém o carimbo da linha e a guarda do banco não
+    // percebe que a cópia é velha. Vai null, explícito.
+    if (tableName === 'motoristas' || tableName === 'ajudantes' || tableName === 'veiculos') {
+      data = data.map(r => ('atualizado_em' in r) ? r : Object.assign({}, r, { atualizado_em: null }));
+    }
+
     // LISTA BRANCA DE COLUNAS (31/08/2026). Só tem efeito nas tabelas que
     // declaram uma em CloudStore.COLUNAS_POR_TABELA — hoje, clientes e
     // produtos. Ver o comentário lá: campo que não é coluna derruba o lote
@@ -1093,6 +1100,35 @@ class CloudStore {
     this._anotarProjecao(tableName, mapa);
     this._mapaSync = mapa;
     this._gravarMapaSync();
+    // Pull em andamento que já mesclou esta tabela: os hashes dele só entram
+    // no mapa no fim (ver _efetivarHashesDoPull) e apagariam esta confirmação.
+    (this._hashesAdiados || []).forEach(adiados => {
+      if (!adiados[tableName]) return;
+      for (const r of enviados) {
+        if (r && r.id !== undefined && r.id !== null) adiados[tableName][String(r.id)] = mapa[tableName][String(r.id)];
+      }
+    });
+  }
+
+  // O MAPA SÓ ANDA JUNTO COM A MEMÓRIA (10/12/2026, 7.26.1)
+  //
+  // A mesclagem de cada tabela gravava na hora os hashes novos da nuvem, mas
+  // window.db.data só é trocado no FIM do laço das ~30 tabelas, segundos
+  // depois. Um envio nesse intervalo comparava a cópia VELHA da memória com o
+  // hash NOVO, concluía "editado aqui" e reenviava a versão velha por cima da
+  // edição do outro aparelho. Foi assim que motorista e ajudante inativados
+  // voltaram a ativos em 04/12 e 09/12. Agora o pull guarda os hashes à parte
+  // e os efetiva aqui, no mesmo passo síncrono em que aplica os dados.
+  _efetivarHashesDoPull(adiados) {
+    const tabelas = Object.keys(adiados);
+    if (!tabelas.length) return;
+    const mapa = this._lerMapaSync();
+    tabelas.forEach(t => {
+      mapa[t] = adiados[t];
+      this._anotarProjecao(t, mapa);
+    });
+    this._mapaSync = mapa;
+    this._gravarMapaSync();
   }
 
   // Item 2 — mesclagem por registro, no lugar de "a nuvem substitui a
@@ -1100,7 +1136,10 @@ class CloudStore {
   // um registro que este aparelho não mexeu nunca sobrescreve o que veio de
   // lá — nem para desfazer um is_deleted, nem para ressuscitar linha que
   // sumiu da nuvem.
-  _mesclarPorRegistro(tableName, localRaw, cloudData) {
+  //
+  // `adiados`: onde o pull guarda os hashes até aplicar os dados na memória.
+  // Sem ele (bancada de teste), o mapa é gravado na hora.
+  _mesclarPorRegistro(tableName, localRaw, cloudData, adiados) {
     let locais = [];
     try {
       const p = localRaw ? JSON.parse(localRaw) : [];
@@ -1256,6 +1295,8 @@ class CloudStore {
     else delete this._recusandoDaNuvem[tableName];
 
     const final = this._aplicarJanelaOperacional(tableName, resultado, novosHashes, idsSeguros);
+
+    if (adiados) { adiados[tableName] = novosHashes; return final; }
 
     mapa[tableName] = novosHashes;   // ids que sumiram dos dois lados saem do mapa
     this._anotarProjecao(tableName, mapa);   // hashes acima já são da lista branca atual
@@ -2695,6 +2736,10 @@ class CloudStore {
     // descobrir, na hora de aplicar, o que foi editado DEPOIS da mesclagem —
     // ver _preservarEdicoesDuranteOPull().
     const retratosDoMerge = {};
+    // Hashes desta rodada, efetivados junto com os dados (_efetivarHashesDoPull).
+    const adiados = {};
+    if (!this._hashesAdiados) this._hashesAdiados = new Set();
+    this._hashesAdiados.add(adiados);
 
     // Relê jr_sac_db a CADA chamada, e não uma vez no início, pelo mesmo
     // motivo do comentário acima: o laço leva segundos e um save() no meio
@@ -2802,7 +2847,7 @@ class CloudStore {
         // coleção da nuvem substituía a local inteira, e o que este
         // aparelho tinha acabado de gravar sumia sem aviso. Agora a
         // decisão é registro a registro.
-        const mesclado = this._mesclarPorRegistro(m.tableName, localRaw, cloudData);
+        const mesclado = this._mesclarPorRegistro(m.tableName, localRaw, cloudData, adiados);
         const mescladoStr = JSON.stringify(mesclado);
 
         // Duas decisões separadas, porque as duas cópias entram diferentes:
@@ -2846,6 +2891,7 @@ class CloudStore {
           anyChange = true;
         }
       } catch(e) {
+        delete adiados[m.tableName];   // não aplicada: o mapa dela não anda
         console.warn(`[CloudStore] Erro ao baixar ${m.tableName}:`, e);
       }
     }
@@ -2933,6 +2979,10 @@ class CloudStore {
         console.error('[CloudStore] Erro ao aplicar no aparelho os dados baixados da nuvem:', e);
       }
     }
+
+    // Sem await entre a troca da memória (acima) e isto: nenhum envio passa no meio.
+    this._hashesAdiados.delete(adiados);
+    this._efetivarHashesDoPull(adiados);
 
     // ITEM 8 (Onda 2, 22/08/2026) — AQUI RODAVA restaurarCadastrosDaPlanilha(),
     // A CADA CICLO DE 30 SEGUNDOS. Foi removido de propósito; não recoloque.
@@ -3443,7 +3493,7 @@ class CloudStore {
 //                        nenhum aparelho e mandado atualizar.
 //   store.js          -> todo aparelho loga migracao de versao a cada
 //                        abertura, para sempre.
-CloudStore.BUILD = "anexar-nf-ia-7.26.0";
+CloudStore.BUILD = "inativos-nao-voltam-7.26.1";
 
 // =================================================================
 // CATÁLOGO — as duas tabelas que NÃO passam pelo MAPA_TABELAS
