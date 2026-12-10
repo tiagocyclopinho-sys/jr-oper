@@ -102,7 +102,7 @@ button.sec { width: auto; background: #2C4262; font-size: 14px; padding: 10px 14
   }
 
   $('fLogin').onsubmit = (ev) => { ev.preventDefault(); enviar(ev.target.querySelector('button'), async () => {
-    const j = await rpc('painel_sac_entrar', { p_login: $('login').value, p_senha: $('senha').value });
+    const j = await rpc('tv_entrar', { p_login: $('login').value, p_senha: $('senha').value });
     sessao = j.token; $('senha').value = '';
     await listar(); formulario(null);
     $('fLogin').classList.add('esc'); $('painel').classList.remove('esc');
