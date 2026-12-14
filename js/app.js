@@ -15565,12 +15565,19 @@ function editarViagemModal(id) {
   modalContainer.innerHTML = `
     <div class="bg-slate-900 border border-slate-700 rounded-xl p-5 max-w-lg w-full shadow-2xl space-y-4">
       <div class="flex justify-between items-center border-b border-slate-800 pb-2">
-        <h3 class="font-bold text-white text-sm">Atualizar Viagem — Carga ${v.carga}</h3>
+        <h3 class="font-bold text-white text-sm">Atualizar Viagem — Carga ${v.carga || '(sem número)'}</h3>
         <button onclick="closeModal()" class="text-slate-400 hover:text-white text-sm">✕</button>
       </div>
 
       <form onsubmit="handleSalvarEdicaoViagem(event, '${v.id}')" class="space-y-3 text-xs">
         ${jrAvisoPendenciasHtml(v)}
+        <!-- Nº DA CARGA (7.28.4). As viagens fixas da carne (migration 83) nascem
+             sem carga e pedem ao controlador que a informe, mas a edicao nao
+             tinha o campo. Fica em amarelo enquanto estiver vazio. -->
+        <div>
+          <label class="block text-[10px] ${v.carga ? 'text-emerald-400' : 'text-amber-400'} font-bold mb-1">Nº da Carga${v.carga ? '' : ' — informe'}</label>
+          <input type="text" id="ed-vg-carga" value="${v.carga || ''}" placeholder="Ex: 43125" class="w-full bg-slate-800 border ${v.carga ? 'border-slate-700' : 'border-amber-500'} text-emerald-400 font-bold rounded p-1.5" oninput="forcarMaiuscula(this)">
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="block text-[10px] text-emerald-400 font-bold mb-1">Data de Saída *</label>
@@ -15761,8 +15768,28 @@ function handleSalvarEdicaoViagem(e, id) {
   const fusion = document.getElementById('ed-vg-fusion').value;
   const checklist_saida = document.getElementById('ed-vg-chk-saida').value;
   const checklist_chegada = document.getElementById('ed-vg-chk-chegada').value;
-  const observacao = document.getElementById('ed-vg-obs').value;
-  const carga = v ? v.carga : '';
+  let observacao = document.getElementById('ed-vg-obs').value;
+  // Nº da carga editável (7.28.4). A carga liga a viagem à escala, às
+  // devoluções e às reentregas, então: não deixa repetir a de outra viagem
+  // ativa e pede confirmação para trocar um número que já existia.
+  const cargaAntes = v ? String(v.carga || '').trim() : '';
+  const carga = (document.getElementById('ed-vg-carga')?.value ?? cargaAntes).trim().toUpperCase();
+  if (carga && normalizeStr(carga) !== normalizeStr(cargaAntes)) {
+    const outra = db.getControleViagens().find(x => x.id != id && normalizeStr(String(x.carga || '').trim()) === normalizeStr(carga));
+    if (outra) {
+      alert(`⚠️ A carga ${carga} já está em outra viagem (${outra.rota || 'sem rota'}, saída ${formatarData(outra.data_saida)}). Confira o número.`);
+      return;
+    }
+  }
+  if (cargaAntes && carga !== cargaAntes &&
+      !confirm(`Trocar o nº da carga de ${cargaAntes} para ${carga || '(vazio)'}?\n\nDevoluções e reentregas lançadas com a carga ${cargaAntes} continuam com o número antigo.`)) {
+    return;
+  }
+  // O aviso da viagem fixa ("informe a carga e a saída") deixa de valer quando
+  // a carga é preenchida: fica só "VIAGEM FIXA DA MANHÃ/TARDE".
+  if (carga && !cargaAntes) {
+    observacao = observacao.replace(/\s*\(LAN[ÇC]ADA SOZINHA\):\s*INFORME A CARGA E A SA[ÍI]DA\s*/i, '').trim();
+  }
   const rota = v ? v.rota : '';
   // Troca de veículo ou de pessoa vai para a linha da escala (7.0.0): o Fechamento
   // precisa mostrar quem fez a viagem. Comparado antes de updateViagem mudar `v`.
@@ -15770,6 +15797,7 @@ function handleSalvarEdicaoViagem(e, id) {
     .some(([antes, depois]) => normalizeStr(antes || '') !== normalizeStr(depois || ''));
 
   db.updateViagem(id, {
+    carga,
     data_saida,
     hora_saida,
     placa,
