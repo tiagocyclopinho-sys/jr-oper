@@ -27711,6 +27711,9 @@ function imprimirBoletimGerencialExecutivo() {
   let resumosCd = db.getResumosDiariosCDHidratados() /* 6.7.0: filhos vêm das coleções próprias */;
   // (26/08) mesmo recorte do Dashboard, via CAMPOS_DATA_POR_COLECAO.
   resumosCd = resumosCd.filter(r => r && registroNoPeriodo(r, 'resumo_diario_cd', fDe, fAte));
+  // 7.28.5: filtro por setor (turno do Resumo Diário) para as reuniões dos supervisores.
+  const fSetor = setorBoletimAtual();
+  if (fSetor) resumosCd = resumosCd.filter(r => r.turno === fSetor);
 
   let pesoExpedicao = 0;
   let pesoRecebimento = 0;
@@ -27825,8 +27828,10 @@ function imprimirBoletimGerencialExecutivo() {
   <div class="doc-banner">
     <span>BOLETIM GERENCIAL</span>
     <span>Período Fechado: ${fDe === fAte ? (formatarData(fDe) || 'Ontem D-1') : `${formatarData(fDe) || 'Início'} até ${formatarData(fAte) || 'Hoje'}`}</span>
+    <span>Setor: ${fSetor || 'Todos'}</span>
     <span>Emissão: ${formatarDataHora(new Date())}</span>
   </div>
+  ${fSetor ? `<div style="font-size: 8px; color: #475569; margin: 4px 0 6px;">Setor ${fSetor}: Centro de Distribuição e Cortes mostram só este setor. Devoluções e Transporte &amp; Rota mostram o total da empresa (não têm setor gravado).</div>` : ''}
 
   <!-- ETAPA 1: CENTRO DE DISTRIBUIÇÃO (CD & ARMAZÉM) -->
   <div class="section-header">
@@ -28817,6 +28822,24 @@ function toggleSelectAllCsvCols(selectAll) {
   checkboxes.forEach(cb => cb.checked = selectAll);
 }
 
+// ===== BOLETIM GERENCIAL: FILTRO POR SETOR (7.28.5, 14/12/2026) =====
+// Os supervisores do Seco e dos turnos do Frio fazem reunião com a equipe e
+// precisam dos números separados. O setor é o turno do Resumo Diário do CD
+// (SECO, 1º TURNO - FRIO, 2º TURNO - FRIO): filtra o Centro de Distribuição
+// (pesos, ocorrências, faltas) e os cortes. Devoluções e Transporte & Rota
+// não têm setor gravado e continuam com o total da empresa.
+function setorBoletimAtual() {
+  const lista = (typeof Store !== 'undefined' && Store.TURNOS_RESUMO_DIARIO) ? Store.TURNOS_RESUMO_DIARIO : ['SECO', '1º TURNO - FRIO', '2º TURNO - FRIO'];
+  const v = window._boletimFiltroSetor || '';
+  return lista.includes(v) ? v : '';
+}
+
+function opcoesSetorBoletim(atual) {
+  const lista = (typeof Store !== 'undefined' && Store.TURNOS_RESUMO_DIARIO) ? Store.TURNOS_RESUMO_DIARIO : ['SECO', '1º TURNO - FRIO', '2º TURNO - FRIO'];
+  return `<option value="" ${!atual ? 'selected' : ''}>TODOS OS SETORES</option>` +
+    lista.map(t => `<option value="${t}" ${atual === t ? 'selected' : ''}>${t}</option>`).join('');
+}
+
 // ===== MÓDULO: BOLETIM GERENCIAL MASTER LOGÍSTICO & CENTRAL DE RELATÓRIOS =====
 function renderBoletimGerencialView() {
   const dMenosUmStr = somaDiasIso(hojeIsoBrasilia(), -1);
@@ -28844,6 +28867,9 @@ function renderBoletimGerencialView() {
   let resumosCd = db.getResumosDiariosCDHidratados() /* 6.7.0: filhos vêm das coleções próprias */;
   // (26/08) mesmo recorte do Dashboard, via CAMPOS_DATA_POR_COLECAO.
   resumosCd = resumosCd.filter(r => r && registroNoPeriodo(r, 'resumo_diario_cd', fDe, fAte));
+  // 7.28.5: filtro por setor (turno do Resumo Diário) para as reuniões dos supervisores.
+  const fSetor = setorBoletimAtual();
+  if (fSetor) resumosCd = resumosCd.filter(r => r.turno === fSetor);
 
   let pesoExpedicao = 0;
   let pesoRecebimento = 0;
@@ -28933,6 +28959,10 @@ function renderBoletimGerencialView() {
               <button onclick="window._boletimFiltroDe='${dMenosUmStr}'; window._boletimFiltroAte='${dMenosUmStr}'; renderApp()" class="px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5 ${isD1Active ? 'bg-emerald-600 text-white shadow-md border border-emerald-500 font-extrabold' : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold'}" title="Definir período exatamente para ontem (D-1)">
                 <span>📅</span> Ontem (D-1)
               </button>
+              <span class="text-xs font-bold text-slate-300 uppercase ml-2">Setor:</span>
+              <select id="bol-filtro-setor" onchange="window._boletimFiltroSetor=this.value; renderApp()" class="${fSetor ? 'bg-emerald-900/60 border-emerald-500 text-emerald-200' : 'bg-slate-800 border-slate-700 text-white'} border rounded-lg p-1.5 text-xs font-bold">
+                ${opcoesSetorBoletim(fSetor)}
+              </select>
             </div>
             <div class="flex items-center gap-2">
               <button onclick="imprimirBoletimGerencialExecutivo()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs shadow-lg flex items-center gap-2 transition">
@@ -28942,13 +28972,17 @@ function renderBoletimGerencialView() {
             </div>
           </div>
 
+          ${fSetor ? `
+          <div class="bg-emerald-950/40 border border-emerald-800 text-emerald-200 text-xs rounded-xl px-4 py-2.5 no-print">
+            <b>Setor ${fSetor}:</b> Centro de Distribuição e Cortes mostram só este setor. Devoluções e Transporte &amp; Rota não têm setor gravado e continuam com o total da empresa.
+          </div>` : ''}
           <!-- ETAPA 1: MÓDULO CENTRO DE DISTRIBUIÇÃO (CD) -->
           <div class="bg-slate-900 border border-emerald-900/60 rounded-2xl p-6 shadow-2xl space-y-6">
             <div class="flex items-center justify-between border-b border-emerald-800/60 pb-3">
               <h2 class="text-base font-black text-emerald-400 uppercase tracking-wider flex items-center gap-2">
                 <span>📦</span> 1. Centro de Distribuição
               </h2>
-              <span class="text-xs text-slate-400 font-bold">Movimentação, ocorrências e equipe</span>
+              <span class="text-xs ${fSetor ? 'text-emerald-300' : 'text-slate-400'} font-bold">${fSetor ? 'Setor: ' + fSetor : 'Movimentação, ocorrências e equipe'}</span>
             </div>
 
             <!-- KPIs DO CD (4 CARDS) -->
