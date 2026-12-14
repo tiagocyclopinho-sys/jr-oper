@@ -1,6 +1,7 @@
 {
-  "build": "tipo-erro-avaria-7.28.3",
-  "publicado_em": "2026-12-10",
+  "build": "carga-editavel-7.28.4",
+  "publicado_em": "2026-12-14",
+  "resumo_carga_editavel_7284": "7.28.4 - NUMERO DA CARGA NA EDICAO DA VIAGEM. Atualizar Viagem ganhou o campo No da Carga (amarelo enquanto vazio), para o controlador informar a carga das viagens fixas da carne. Nao aceita carga de outra viagem ativa e pede confirmacao para trocar um numero existente; o aviso (lancada sozinha) some da observacao ao preencher. Sem migration.",
   "resumo_tipo_erro_avaria_7283": "7.28.3 - TIPO DE ERRO AVARIA. A Analise e Causa Raiz ganhou o tipo AVARIA, aceito so com a causa raiz Vencimento / Troca ou Quebra de Peso. Responsavel: OPERACAO (sem responsavel direto). Sem migration.",
   "resumo_acerto_so_quem_viaja_7282": "7.28.2 - ACERTO SO COM MOTORISTA QUE VIAJA. O acerto do mes lista so motoristas de rota, rota fixa e carreta (transbordo). Quem esta como Nao faz viagem no cadastro sai da lista, do total, da impressao e do fechamento; se tiver carga no WinThor, aparece em Fora do fechamento. Sem migration.",
   "resumo_motorista_da_viagem_7281": "7.28.1 - MOTORISTA DA DEVOLUCAO VEM DA VIAGEM. A devolucao mostra o motorista do Controle de Viagens e acompanha a troca feita la; sem viagem, continua valendo o cadastro da carga. Antes a DEV-367 ficava em N/A. Sem migration.",

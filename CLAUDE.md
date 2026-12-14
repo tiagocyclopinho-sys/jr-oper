@@ -71,9 +71,13 @@ partir do branch `main` do GitHub.
   45132, RICARDO/TVA8I21, apagada na correção da escala de 04/11: 101 alertas
   dele em nov, eram 32; o resto era do NANDERSON). A sync-cco refaz o vínculo
   pela `vw_bi_controle_viagens`: mesma placa, entre saída e retorno = Em Viagem,
-  até 15 min antes/depois = Pré/Pós, senão sem motorista; viagem sem retorno vai
+  até 1 h antes/depois (15 min até 14/12; sync-cco v10) = Pré/Pós, senão sem motorista; viagem sem retorno vai
   até a próxima saída da placa (máx. 7 dias). O do Power BI fica em
   `motorista_pbi`. Antes da 1ª viagem do JR-Oper (ago/26) vale o do Power BI.
+  Motorista fixo (14/12, migration 108, sync-cco v9): sem viagem, o alerta vai para
+  o motorista de `veiculo_motorista_fixo` (placa ou placa_rastreador, período de/ate)
+  com status "Motorista Fixo" — RSB1H70 Celio, QWE1B20 Fagno, QWD5B00/QWD5100
+  Cristiano, RIN7G15 Silvestre, desde 01/09. Passo a passo do Power BI: `database/power_bi_cco_motorista_fixo.md`.
   Recarregado desde 01/08 em 27/11. Corrigir também o Power Query do modelo CCO
   (trocar a fonte para `vw_bi_controle_viagens`): o relatório Gestão MOOV segue
   errado até lá.
