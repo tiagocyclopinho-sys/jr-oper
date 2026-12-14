@@ -1,6 +1,7 @@
 {
-  "build": "boletim-setor-7.28.5",
+  "build": "mecanico-tiago-7.28.6",
   "publicado_em": "2026-12-14",
+  "resumo_mecanico_tiago_7286": "7.28.6 - PROBLEMA MECANICO PASSA PARA O TIAGO. O tipo de erro PROBLEMA MECANICO sai do VICTOR HUGO e passa a ser so do TIAGO FERREIRA: filtro de responsavel na Analise e na Tratativa do Gestor e card do Dashboard. Derivado na tela, vale para o historico. O mapa de responsaveis passou a aceitar lista (mais de um nome por tipo). Sem migration.",
   "resumo_boletim_setor_7285": "7.28.5 - BOLETIM GERENCIAL POR SETOR. A Visao Executiva do Boletim ganhou o filtro Setor (Todos, SECO, 1o TURNO - FRIO, 2o TURNO - FRIO), para os supervisores levarem os numeros da equipe para a reuniao. Filtra o Centro de Distribuicao (pesos, ocorrencias e faltas) e os cortes, pelo turno do Resumo Diario; Devolucoes e Transporte & Rota seguem com o total da empresa (nao tem setor gravado) e a tela avisa. O PDF/Enviar sai com o setor no cabecalho. Sem migration.",
   "resumo_carga_editavel_7284": "7.28.4 - NUMERO DA CARGA NA EDICAO DA VIAGEM. Atualizar Viagem ganhou o campo No da Carga (amarelo enquanto vazio), para o controlador informar a carga das viagens fixas da carne. Nao aceita carga de outra viagem ativa e pede confirmacao para trocar um numero existente; o aviso (lancada sozinha) some da observacao ao preencher. Sem migration.",
   "resumo_tipo_erro_avaria_7283": "7.28.3 - TIPO DE ERRO AVARIA. A Analise e Causa Raiz ganhou o tipo AVARIA, aceito so com a causa raiz Vencimento / Troca ou Quebra de Peso. Responsavel: OPERACAO (sem responsavel direto). Sem migration.",
