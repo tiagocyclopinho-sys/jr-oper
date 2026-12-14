@@ -18001,7 +18001,7 @@ function renderViagensOcorrenciasSubTab() {
       <td class="p-2 border-r border-slate-800 text-[10px] text-slate-400">${o.funcao}</td>
       <td class="p-2 border-r border-slate-800"><span class="bg-slate-800 text-amber-300 font-bold px-1.5 py-0.5 rounded text-[10px]">${o.motivo}</span></td>
       <td class="p-2 border-r border-slate-800 text-amber-300 font-medium">${o.causa}</td>
-      <td class="p-2 border-r border-slate-800 text-slate-200 font-medium">${o.ocorrencia}${_galeriaFotosModulo(o, 'fotos', 'ocoper', { compacta: true })}</td>
+      <td class="p-2 border-r border-slate-800 text-slate-200 font-medium">${o.ocorrencia}${_galeriaFotosModulo(o, 'fotos', 'ocoper', { compacta: true })}${(Array.isArray(o.videos) && o.videos.length) ? `<div class="flex flex-wrap gap-1 mt-1">${o.videos.map((v, i) => `<button type="button" onclick="visualizarMidiaModal('${v}', 'video')" class="text-[10px] font-bold text-blue-300 bg-blue-950 border border-blue-800 rounded px-1.5 py-0.5" title="Assistir vídeo">🎥 Vídeo ${i + 1}</button>`).join('')}</div>` : ''}</td>
       <td class="p-2 border-r border-slate-800 text-emerald-300 font-semibold">${o.acao||'<span class="text-amber-400 italic">Aguardando Ação</span>'}${trtOcvSeloGestor(o)}</td>
       <td class="p-2 text-right whitespace-nowrap">
         ${o.status !== 'FINALIZADA' && !Store.gestorPendente(o) ? `<button onclick="editarOcViagemModal('${o.id}', 'FINALIZADA')" class="bg-emerald-700/80 hover:bg-emerald-600 text-white px-2 py-0.5 rounded text-[11px] font-bold shadow mr-1 inline-flex items-center gap-1" title="Finalizar Ocorrência"><span>✅</span> Finalizar</button>` : ''}
@@ -18391,6 +18391,7 @@ function toggleFormNovaOcViagem() {
 
 async function handleNovaOcViagemSubmit(e) {
   e.preventDefault();
+  if (!jrPodeSalvarComVideos()) return;
   const ocorrencia = (document.getElementById('ocv-ocorrencia')?.value || '').trim();
   const acao = (document.getElementById('ocv-acao')?.value || '').trim();
   const status = (ocorrencia && acao) ? 'FINALIZADA' : 'PENDENTE';
@@ -18417,16 +18418,19 @@ async function handleNovaOcViagemSubmit(e) {
     causa: document.getElementById('ocv-causa').value,
     ocorrencia: ocorrencia,
     acao: acao,
-    status: status
+    status: status,
+    videos: window._ocvVideosNovas.splice(0, window._ocvVideosNovas.length)
   });
   // 7.5.0: evidências vão para a fila de fotos depois de o registro existir.
   const nFotos = await trtOcvEnviarFotos(novaOc, 'nova');
+  const nVideos = (novaOc && Array.isArray(novaOc.videos)) ? novaOc.videos.length : 0;
   if (window.cloudStore && window.cloudStore.isConfigured()) window.cloudStore.syncLocalToCloud().catch(() => {});
   const comGestor = novaOc && Store.gestorPendente(novaOc);
   alert((comGestor
       ? '👔 Ocorrência registrada e enviada para Tratativas do Gestor → Condutas. Fica PENDENTE até o gestor decidir.'
       : (novaOc.status === 'FINALIZADA' ? '✅ Ocorrência operacional registrada e finalizada!' : '⚠️ Ocorrência operacional registrada como PENDENTE!'))
-    + (nFotos ? `\n\n📷 ${nFotos} evidência(s) anexada(s).` : ''));
+    + (nFotos ? `\n\n📷 ${nFotos} evidência(s) anexada(s).` : '')
+    + (nVideos ? `\n🎥 ${nVideos} vídeo(s) anexado(s).` : ''));
   renderApp();
 }
 
@@ -18442,6 +18446,9 @@ function editarOcViagemModal(id, forceStatus = null) {
   if (!modalContainer) return;
 
   window._ocvFotosEdicao.length = 0;
+  window._ocvEdicaoId = o.id;
+  window._ocvVideosEdicao.length = 0;
+  (Array.isArray(o.videos) ? o.videos : []).forEach(v => { if (v) window._ocvVideosEdicao.push(v); });
   modalContainer.innerHTML = `
     <div class="bg-slate-900 border border-slate-700 rounded-xl p-5 max-w-lg w-full shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex justify-between items-center border-b border-slate-800 pb-2">
@@ -18530,10 +18537,12 @@ function editarOcViagemModal(id, forceStatus = null) {
       </form>
     </div>`;
   modalContainer.classList.remove('hidden');
+  trtOcvRenderVideos('edicao');
 }
 
 async function handleSalvarEdicaoOcViagem(e, id) {
   e.preventDefault();
+  if (!jrPodeSalvarComVideos()) return;
   const status = document.getElementById('ed-ocv-status').value;
   const atual = db.getOcorrenciasViagens().find(x => x.id == id);
   if (status === 'FINALIZADA' && atual && Store.gestorPendente(atual)) {
@@ -18567,7 +18576,8 @@ async function handleSalvarEdicaoOcViagem(e, id) {
     motivo: document.getElementById('ed-ocv-motivo').value,
     causa: document.getElementById('ed-ocv-causa').value,
     ocorrencia: ocorrencia,
-    acao: acao
+    acao: acao,
+    videos: window._ocvVideosEdicao.slice()
   });
   const editada = db.getOcorrenciasViagens().find(x => x.id == id);
   const nFotos = await trtOcvEnviarFotos(editada, 'edicao');

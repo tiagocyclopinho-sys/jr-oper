@@ -3017,6 +3017,8 @@ class Store {
       // Evidencias (migration 80): caminho no Storage, nunca base64.
       fotos_paths: [],
       fotos_pendentes: 0,
+      // 7.29.0 (migration 109): URLs dos videos (bucket evidencias-videos).
+      videos: Array.isArray(ocData.videos) ? ocData.videos.filter(Boolean) : [],
       tratativas: [],
       tratativa_fotos_paths: [],
       tratativa_fotos_pendentes: 0,

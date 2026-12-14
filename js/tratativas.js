@@ -333,11 +333,94 @@ function renderGestorCondutasView(qtdDevPendentes) {
 // -----------------------------------------------------------------------------
 window._ocvFotosNovas = [];      // formulario de abertura
 window._ocvFotosEdicao = [];     // modal de edicao
+// 7.29.0 (migration 109): video na evidencia. Sobe NA HORA para o bucket
+// evidencias-videos (VideoStore, js/fotoStore.js) e a lista guarda a URL;
+// no Salvar vai para a coluna `videos`. Na edicao a lista comeca com os
+// videos que o registro ja tem, entao o X tambem tira um video antigo.
+window._ocvVideosNovas = [];
+window._ocvVideosEdicao = [];
+window._ocvEdicaoId = null;
+
+function trtOcvEhVideo(file) {
+  const t = String(file && file.type || '').toLowerCase();
+  if (t.startsWith('video/')) return true;
+  return !t && /\.(mp4|webm|mov|avi|3gp|mkv)$/i.test(String(file && file.name || ''));
+}
+
+function trtOcvListaVideos(alvo) {
+  return alvo === 'edicao' ? window._ocvVideosEdicao : window._ocvVideosNovas;
+}
+
+function trtOcvRenderVideos(alvo) {
+  const el = document.getElementById('ocv-videos-prev-' + alvo);
+  if (el) el.innerHTML = trtOcvVideosHtml(alvo);
+}
+
+function trtOcvVideosHtml(alvo) {
+  const lista = trtOcvListaVideos(alvo);
+  if (!lista.length) return '';
+  return lista.map((src, i) => `
+    <div class="relative w-24 h-14 rounded-lg overflow-hidden border border-blue-500 bg-black shrink-0">
+      <video src="${src}" class="w-full h-full object-cover" preload="metadata"></video>
+      <button type="button" onclick="visualizarMidiaModal('${src}', 'video')" class="absolute inset-0 flex items-center justify-center bg-black/40 hover:bg-black/20 text-white font-bold text-xs" title="Assistir vídeo">▶</button>
+      <button type="button" onclick="trtOcvRemoverVideo('${alvo}', ${i})" class="absolute top-0.5 right-0.5 bg-red-600 text-white rounded-full w-4 h-4 text-[9px] font-bold z-10" title="Remover vídeo">✕</button>
+      <span class="absolute bottom-0.5 left-0.5 bg-black/70 text-[8px] text-blue-300 font-bold px-1 rounded z-10">Vídeo ${i + 1}</span>
+    </div>`).join('');
+}
+
+function trtOcvRemoverVideo(alvo, idx) {
+  trtOcvListaVideos(alvo).splice(idx, 1);
+  trtOcvRenderVideos(alvo);
+}
+
+// Mesma rotina da Ocorrencia em Rota (handleRotaVideosUpload): reduz o video
+// INTEIRO se passar do teto, sobe e mostra o progresso. O contador
+// _videosSubindo e o que faz o Salvar esperar (jrPodeSalvarComVideos).
+async function trtOcvSubirVideos(files, alvo) {
+  if (!window.videoStore) {
+    showToast('⚠️ Recarregue a página (Ctrl+Shift+R): falta um arquivo desta versão.', 'error');
+    return;
+  }
+  const box = document.getElementById('ocv-videos-status-' + alvo);
+  const aviso = document.createElement('div');
+  aviso.className = 'text-[10px] text-blue-300 font-bold';
+  if (box) box.appendChild(aviso);
+  for (const file of files) {
+    window._videosSubindo++;
+    aviso.textContent = 'Preparando "' + file.name + '"...';
+    try {
+      let arquivo = file;
+      if (window.videoCompressor) {
+        const c = await window.videoCompressor.comprimir(file, pct => {
+          aviso.textContent = 'Reduzindo "' + file.name + '" (vídeo inteiro)... ' + pct + '%';
+        });
+        arquivo = c.file;
+      }
+      const problema = window.videoStore.validar(arquivo);
+      if (problema) throw new Error(problema);
+      const r = await window.videoStore.subir(
+        arquivo,
+        { modulo: 'ocoper', registro_id: (alvo === 'edicao' && window._ocvEdicaoId) ? window._ocvEdicaoId : 'nova', etapa: 'videos' },
+        pct => { aviso.textContent = 'Enviando "' + file.name + '"... ' + pct + '%'; }
+      );
+      trtOcvListaVideos(alvo).push(r.url);
+      trtOcvRenderVideos(alvo);
+    } catch (err) {
+      showToast('Não foi possível anexar "' + file.name + '": ' + err.message, 'error');
+    } finally {
+      window._videosSubindo--;
+    }
+  }
+  try { aviso.remove(); } catch (e) {}
+}
 
 function trtOcvFotosUpload(input, alvo) {
   if (!input.files || !input.files.length) return;
   const lista = alvo === 'edicao' ? window._ocvFotosEdicao : window._ocvFotosNovas;
-  Array.from(input.files).forEach(file => {
+  const todos = Array.from(input.files);
+  const videos = todos.filter(trtOcvEhVideo);
+  if (videos.length) trtOcvSubirVideos(videos, alvo);
+  todos.filter(f => !trtOcvEhVideo(f)).forEach(file => {
     comprimirImagem(file).then(dataUrl => {
       lista.push(dataUrl);
       trtRenderPreviewFotos(lista, 'ocv-fotos-prev-' + alvo, `trtOcvRemoverFoto('${alvo}', IDX)`);
@@ -355,9 +438,12 @@ function trtOcvRemoverFoto(alvo, idx) {
 function trtOcvCampoFotos(alvo) {
   return `
     <div>
-      <label class="block text-[10px] text-sky-300 font-bold mb-1">📷 Evidências (fotos, prints da CCO, documentos)</label>
-      <input type="file" accept="image/*" multiple onchange="trtOcvFotosUpload(this, '${alvo}')" class="w-full bg-slate-800 border border-slate-700 text-white rounded p-1 text-[11px]">
+      <label class="block text-[10px] text-sky-300 font-bold mb-1">📷🎥 Evidências (fotos, vídeos, prints da CCO, documentos)</label>
+      <input type="file" accept="image/*,video/*" multiple onchange="trtOcvFotosUpload(this, '${alvo}')" class="w-full bg-slate-800 border border-slate-700 text-white rounded p-1 text-[11px]">
       <div id="ocv-fotos-prev-${alvo}" class="flex flex-wrap gap-2 pt-1.5"><span class="text-[10px] text-slate-500 italic">Nenhum anexo.</span></div>
+      <div id="ocv-videos-prev-${alvo}" class="flex flex-wrap gap-2 pt-1.5">${trtOcvVideosHtml(alvo)}</div>
+      <div id="ocv-videos-status-${alvo}" class="space-y-0.5 pt-1"></div>
+      <div class="text-[9px] text-slate-500 pt-0.5">Vídeo até 50 MB por arquivo; maior que isso é reduzido inteiro antes de subir. Aguarde terminar o envio para salvar.</div>
     </div>`;
 }
 
