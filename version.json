@@ -1,6 +1,7 @@
 {
-  "build": "carga-editavel-7.28.4",
+  "build": "boletim-setor-7.28.5",
   "publicado_em": "2026-12-14",
+  "resumo_boletim_setor_7285": "7.28.5 - BOLETIM GERENCIAL POR SETOR. A Visao Executiva do Boletim ganhou o filtro Setor (Todos, SECO, 1o TURNO - FRIO, 2o TURNO - FRIO), para os supervisores levarem os numeros da equipe para a reuniao. Filtra o Centro de Distribuicao (pesos, ocorrencias e faltas) e os cortes, pelo turno do Resumo Diario; Devolucoes e Transporte & Rota seguem com o total da empresa (nao tem setor gravado) e a tela avisa. O PDF/Enviar sai com o setor no cabecalho. Sem migration.",
   "resumo_carga_editavel_7284": "7.28.4 - NUMERO DA CARGA NA EDICAO DA VIAGEM. Atualizar Viagem ganhou o campo No da Carga (amarelo enquanto vazio), para o controlador informar a carga das viagens fixas da carne. Nao aceita carga de outra viagem ativa e pede confirmacao para trocar um numero existente; o aviso (lancada sozinha) some da observacao ao preencher. Sem migration.",
   "resumo_tipo_erro_avaria_7283": "7.28.3 - TIPO DE ERRO AVARIA. A Analise e Causa Raiz ganhou o tipo AVARIA, aceito so com a causa raiz Vencimento / Troca ou Quebra de Peso. Responsavel: OPERACAO (sem responsavel direto). Sem migration.",
   "resumo_acerto_so_quem_viaja_7282": "7.28.2 - ACERTO SO COM MOTORISTA QUE VIAJA. O acerto do mes lista so motoristas de rota, rota fixa e carreta (transbordo). Quem esta como Nao faz viagem no cadastro sai da lista, do total, da impressao e do fechamento; se tiver carga no WinThor, aparece em Fora do fechamento. Sem migration.",
