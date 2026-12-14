@@ -6184,7 +6184,9 @@ function opcoesTipoErro(valorAtual, incluirLegado) {
 const RESPONSAVEL_POR_TIPO_ERRO = {
   'ERRO MOTORISTA':         'VICTOR HUGO',
   'ERRO LOGÍSTICO':         'VICTOR HUGO',
-  'PROBLEMA MECÂNICO':      'VICTOR HUGO',
+  // Passou do Victor Hugo para o Tiago em 14/12/2026 (7.28.6). O mapa aceita
+  // lista para tipo com mais de um responsável; nome único continua valendo.
+  'PROBLEMA MECÂNICO':      'TIAGO FERREIRA',
   'RESP. NÃO IDENTIFICADO': 'VICTOR HUGO',
   'ERRO COMERCIAL':         'TIAGO FERREIRA',
   'ERRO INDÚSTRIA':         'TIAGO FERREIRA',
@@ -6252,8 +6254,8 @@ function responsaveisDaDevolucao(dev) {
   if (!dev) return [];
   const tipo = String(dev.tipo_erro || '').trim().toUpperCase();
   if (tipo !== 'ERRO CARREGAMENTO') {
-    const nome = RESPONSAVEL_POR_TIPO_ERRO[tipo];
-    return nome ? [{ nome, papel: '' }] : [];
+    const resp = RESPONSAVEL_POR_TIPO_ERRO[tipo];
+    return (Array.isArray(resp) ? resp : (resp ? [resp] : [])).map(nome => ({ nome, papel: '' }));
   }
   const out = [];
   [['separador_apurado', 'Separador'], ['conferente_apurado', 'Conferente']].forEach(([campo, papel]) => {
@@ -6295,7 +6297,7 @@ function textoResponsavelDaDevolucao(dev) {
 // Todos os nomes que o filtro pode oferecer, em ordem alfabética.
 function todosResponsaveisDevolucao() {
   const set = new Set([
-    ...Object.values(RESPONSAVEL_POR_TIPO_ERRO),
+    ...Object.values(RESPONSAVEL_POR_TIPO_ERRO).flat(),
     ...Object.values(SUPERVISORES_CARREGAMENTO)
   ]);
   return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'));
