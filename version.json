@@ -1,6 +1,7 @@
 {
-  "build": "video-ocoper-7.29.0",
-  "publicado_em": "2026-12-14",
+  "build": "medidas-prestador-7.29.1",
+  "publicado_em": "2026-12-15",
+  "resumo_medidas_prestador_7291": "7.29.1 - MEDIDAS DO GESTOR PARA PRESTADORES. Na Decisao do gestor (Tratativas do Gestor - Condutas) saem Advertencia e Suspensao, que nao existem para motorista e ajudante prestadores; entram Retirado de escala e Perda de requisito. Tratativas antigas com Advertencia/Suspensao continuam mostrando o nome. Sem migration.",
   "resumo_video_ocoper_7290": "7.29.0 - VIDEO NA OCORRENCIA OPERACIONAL. O campo Evidencias da Ocorrencia Operacional de Viagem (abertura e edicao) passa a aceitar video alem de foto. O video sobe na hora para o bucket evidencias-videos (reduzido inteiro se passar de 50 MB), o Salvar espera o envio terminar e o registro guarda so a URL na coluna nova videos (migration 109, aplicada em 14/12). Na tabela aparece o botao Video N para assistir; na edicao da para tirar um video.",
   "resumo_mecanico_tiago_7287": "7.28.7 - REENVIO DO APP.JS DA 7.28.6. A 7.28.6 subiu com o app.js anterior (Problema Mecanico ainda com o Victor Hugo). Esta versao leva o app.js certo: PROBLEMA MECANICO so do TIAGO FERREIRA. Sem migration.",
   "resumo_mecanico_tiago_7286": "7.28.6 - PROBLEMA MECANICO PASSA PARA O TIAGO. O tipo de erro PROBLEMA MECANICO sai do VICTOR HUGO e passa a ser so do TIAGO FERREIRA: filtro de responsavel na Analise e na Tratativa do Gestor e card do Dashboard. Derivado na tela, vale para o historico. O mapa de responsaveis passou a aceitar lista (mais de um nome por tipo). Sem migration.",
