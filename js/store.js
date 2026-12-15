@@ -2682,7 +2682,7 @@ class Store {
     t.concluida_em = agoraIsoBrasilia();
 
     if (modulo === 'oper') {
-      const rotulo = (Store.MEDIDAS_GESTOR.find(m => m.id === medida) || { label: medida }).label.toUpperCase();
+      const rotulo = Store.rotuloMedidaGestor(medida).toUpperCase();
       const decisao = `GESTOR ${t.responsavel}: ${rotulo} - ${parecer}`;
       item.acao = item.acao ? `${item.acao} / ${decisao}` : decisao;
       if (!item.ocorrencia) item.ocorrencia = item.causa || parecer;
@@ -6162,10 +6162,21 @@ Store.gestorPendente = function (item) {
 Store.MEDIDAS_GESTOR = [
   { id: 'SEM_MEDIDA',  label: 'Sem medida (improcedente)' },
   { id: 'ORIENTACAO',  label: 'Orientação / feedback' },
-  { id: 'ADVERTENCIA', label: 'Advertência' },
-  { id: 'SUSPENSAO',   label: 'Suspensão' },
+  // 7.29.1: motorista e ajudante são prestadores — não há Advertência nem
+  // Suspensão (CLT). No lugar: Retirado de escala e Perda de requisito.
+  { id: 'RETIRADO_ESCALA', label: 'Retirado de escala' },
+  { id: 'PERDA_REQUISITO', label: 'Perda de requisito' },
   { id: 'DISTRATO',    label: 'Distrato / desligamento' }
 ];
+// Medidas que saíram da lista mas existem em tratativas antigas: só rótulo.
+Store.MEDIDAS_GESTOR_ANTIGAS = [
+  { id: 'ADVERTENCIA', label: 'Advertência' },
+  { id: 'SUSPENSAO',   label: 'Suspensão' }
+];
+Store.rotuloMedidaGestor = function (id) {
+  const m = Store.MEDIDAS_GESTOR.concat(Store.MEDIDAS_GESTOR_ANTIGAS).find(x => x.id === id);
+  return m ? m.label : (id || '');
+};
 
 // Gestor padrão de cada turno do Resumo Diário (6.7.0). Único lugar: antes
 // vivia aqui E em app.js:renderResumoDiarioCdView, com risco de divergirem.

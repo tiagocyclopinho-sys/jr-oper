@@ -34,8 +34,7 @@ function trtHorasDesde(v) {
 }
 
 function trtRotuloMedida(id) {
-  const m = (Store.MEDIDAS_GESTOR || []).find(x => x.id === id);
-  return m ? m.label : (id || '—');
+  return (typeof Store.rotuloMedidaGestor === 'function' ? Store.rotuloMedidaGestor(id) : id) || '—';
 }
 
 function trtSeloSla(enviadoEm) {
