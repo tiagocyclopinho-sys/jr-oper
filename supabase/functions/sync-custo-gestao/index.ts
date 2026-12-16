@@ -14,6 +14,8 @@
 // - Nomes: dNome (Despesa) nao bate com o WinThor em alguns casos; ALIAS corrige aqui.
 // - A Equipe Gladiador e supervisionada pelo gerente Carlos Alexandre: entra so na
 //   carteira dele.
+// - KM (16/12/2026): hodometro do Sofit (vo_abast_sofit, migration 111) -> quadros
+//   pessoa_km e equipe_km, para o custo (despesa + combustivel) por km.
 //
 // Chamada: POST com x-sync-token. Corpo vazio = mes atual e anterior (se aberto).
 // { "meses": [202610] } regrava esses meses, mesmo fechados (no maximo 4 por chamada).
@@ -180,6 +182,36 @@ async function capturar(token: string, am: number) {
     combPessoa[k] = combPessoa[k] ?? 0;
     for (const r of abs) if (r.placa === p.placa && r.dia >= p.de && (!p.ate || r.dia <= p.ate)) combPessoa[k] += r.v;
   }
+  // KM (16/12/2026): hodometro de cada abastecimento no Sofit (vo_abast_sofit, enviado
+  // pela tarefa do Sofit no PC do Tiago). km do abastecimento = hodometro - hodometro do
+  // abastecimento anterior da mesma placa; conta no dia do abastecimento, no responsavel
+  // daquele dia. Diferenca <= 0 ou > 2.500 km e erro de digitacao: fica fora.
+  const placasResp = [...new Set((resp ?? []).map((p: any) => String(p.placa)))];
+  const sof: any[] = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await db.from("vo_abast_sofit").select("despesa,placa,data,odometro")
+      .in("placa", placasResp).gte("data", iso(a, m - 2, 1)).lte("data", `${ate} 23:59:59`)
+      .order("placa").order("data").order("despesa").range(i, i + 999);
+    if (error) throw error;
+    sof.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  const kmAbast: { placa: string; dia: string; km: number }[] = [];
+  for (let i = 1; i < sof.length; i++) {
+    const x = sof[i], y = sof[i - 1];
+    if (x.placa !== y.placa || x.odometro === null || y.odometro === null) continue;
+    const km = x.odometro - y.odometro, dia = String(x.data).slice(0, 10);
+    if (km > 0 && km <= 2500 && dia >= de && dia <= ate) kmAbast.push({ placa: x.placa, dia, km });
+  }
+  const kmPessoa: Record<string, number> = {};
+  for (const p of resp ?? []) {
+    if (p.de > ate || (p.ate && p.ate < de)) continue;
+    const k = chave(p.nome);
+    kmPessoa[k] = kmPessoa[k] ?? 0;
+    for (const r of kmAbast) if (r.placa === p.placa && r.dia >= p.de && (!p.ate || r.dia <= p.ate)) kmPessoa[k] += r.km;
+  }
+  const kmDe = (k: string) => (k in kmPessoa && kmPessoa[k] > 0 ? kmPessoa[k] : null);
+
   const despPessoa: Record<string, number> = {};
   for (const r of desp) { const k = chave(r["dNome[Nome]"]); despPessoa[k] = (despPessoa[k] ?? 0) + n0(r["[v]"]); }
 
@@ -204,22 +236,31 @@ async function capturar(token: string, am: number) {
     ordem++;
     add("pessoa", `Gerente|${k}`, ordem, comb(k), despPessoa[k] ?? 0, e.fat);
     add("pessoa_kg", `Gerente|${k}`, ordem, e.kg);
+    // custo por km: km do carro, e so o combustivel/despesa de quem tem km no mes
+    add("pessoa_km", `Gerente|${k}`, ordem, kmDe(k));
     combGestores += comb(k) ?? 0;
   }
-  const equipe: Record<string, { c: number; d: number }> = {};
-  for (const k of Object.keys(gerentes)) equipe[k] = { c: comb(k) ?? 0, d: despPessoa[k] ?? 0 };
+  const equipe: Record<string, { c: number; d: number; km: number; ckm: number; dkm: number }> = {};
+  const somaKm = (e: { km: number; ckm: number; dkm: number }, k: string) => {
+    const km = kmDe(k);
+    if (km) { e.km += km; e.ckm += comb(k) ?? 0; e.dkm += despPessoa[k] ?? 0; }
+  };
+  for (const k of Object.keys(gerentes)) { equipe[k] = { c: comb(k) ?? 0, d: despPessoa[k] ?? 0, km: 0, ckm: 0, dkm: 0 }; somaKm(equipe[k], k); }
   for (const [k, e] of Object.entries(sups).sort((x, y) => x[0].localeCompare(y[0]))) {
     ordem++;
     add("pessoa", `Supervisor|${k}`, ordem, comb(k), despPessoa[k] ?? 0, e.fat);
     add("pessoa_kg", `Supervisor|${k}`, ordem, e.kg);
+    add("pessoa_km", `Supervisor|${k}`, ordem, kmDe(k));
     combGestores += comb(k) ?? 0;
     const g = Object.entries(e.g).sort((x, y) => y[1] - x[1])[0]?.[0];
-    if (g && equipe[g]) { equipe[g].c += comb(k) ?? 0; equipe[g].d += despPessoa[k] ?? 0; }
+    if (g && equipe[g]) { equipe[g].c += comb(k) ?? 0; equipe[g].d += despPessoa[k] ?? 0; somaKm(equipe[g], k); }
   }
   for (const [k, e] of Object.entries(equipe).sort((x, y) => x[0].localeCompare(y[0]))) {
     ordem++;
     add("equipe", k, ordem, e.c, e.d, gerentes[k].fat);
     add("equipe_kg", k, ordem, gerentes[k].kg);
+    // valor = km da equipe; valor2/valor3 = combustivel e despesa so de quem teve km
+    add("equipe_km", k, ordem, e.km || null, e.ckm, e.dkm);
   }
 
   // Motoristas: abastecimento da placa dividido pelo peso das cargas de cada um
