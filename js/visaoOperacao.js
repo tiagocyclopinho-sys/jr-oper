@@ -172,6 +172,44 @@ function corrigirDepartamentos(Q) {
   }
 }
 
+// Custo por km (7.30.0, pedido do Tiago em 16/12/2026): (despesa de cartao + combustivel)
+// dividido pelo km do carro, pelo hodometro do Sofit (migration 111, quadros pessoa_km e
+// equipe_km). Mes sem km fica de fora (nao vale zero). Media = soma sobre soma dos meses
+// anteriores do ano com km; LY = mesmo mes do ano anterior.
+function custoPorKm(d) {
+  const hist = d.custoHist || [];
+  if (!hist.some((x) => x.ano_mes === d.am && (x.quadro === 'pessoa_km' || x.quadro === 'equipe_km'))) return null;
+  const idx = {};
+  for (const r of hist) ((idx[r.quadro] ||= {})[r.rotulo] ||= {})[r.ano_mes] = r;
+  const nz = (v) => (v === null || v === undefined ? null : Number(v));
+  const ly = d.am - 100;
+  // umMes(m) -> { comb, desp, km } ou null quando nao ha km
+  const linha = (umMes) => {
+    const custo = (x) => (x && x.km ? ((x.comb || 0) + (x.desp || 0)) / x.km : null);
+    let c = 0, k = 0;
+    for (let m = d.ano * 100 + 1; m < d.am; m++) { const x = umMes(m); if (x && x.km) { c += (x.comb || 0) + (x.desp || 0); k += x.km; } }
+    const a = umMes(d.am);
+    return { ...(a || {}), custo: a ? (a.comb || 0) + (a.desp || 0) : null, ckm: { mes: custo(a), ly: custo(umMes(ly)), med: k ? c / k : null } };
+  };
+  const doMes = (q) => Object.keys(idx[q] || {}).filter((r) => nz(((idx[q][r] || {})[d.am] || {}).valor));
+  const pessoa = (rot) => linha((m) => {
+    const p = ((idx.pessoa || {})[rot] || {})[m], k = ((idx.pessoa_km || {})[rot] || {})[m];
+    return k && nz(k.valor) ? { comb: nz(p && p.valor), desp: nz(p && p.valor2), km: nz(k.valor) } : null;
+  });
+  const equipe = (rot) => linha((m) => {
+    const k = ((idx.equipe_km || {})[rot] || {})[m];
+    return k && nz(k.valor) ? { comb: nz(k.valor2), desp: nz(k.valor3), km: nz(k.valor) } : null;
+  });
+  const ROT = (r) => titulo(r.split('|').pop());
+  const ord = (l) => l.sort((x, y) => (y.ckm.mes ?? -1) - (x.ckm.mes ?? -1));
+  const rots = doMes('pessoa_km');
+  return {
+    gerentes: ord(rots.filter((r) => r.startsWith('Gerente|')).map((r) => ({ nome: ROT(r), ...pessoa(r) }))),
+    equipes: ord(doMes('equipe_km').map((r) => ({ nome: titulo(r), ...equipe(r) }))),
+    supervisores: ord(rots.filter((r) => r.startsWith('Supervisor|')).map((r) => ({ nome: ROT(r), ...pessoa(r) }))),
+  };
+}
+
 // Custo de gestao (migration 73): cada pessoa contra ela mesma. Devolve, por pessoa, o mes,
 // o mesmo mes do ano anterior e a media dos meses anteriores do ano, sempre soma sobre soma.
 // Combustivel vazio = mes sem carro confirmado: fica fora da conta, nao vale zero.
@@ -994,15 +1032,38 @@ function gerarHtml(d, a, opcoes = {}) {
       ...usuarios.map((nm) => ({ valor: nm, kpis: kpisUsu(nm), lista: listaU(depDe[nm]), dia: porDia(usuDia, nm, titulo(nm)) })),
     ] : [];
     const rosDep = card('Por departamento', rosca(deps.map((x) => ({ rotulo: titulo(x.rotulo), valor: x.valor, filtro: x.rotulo })), { fmt: R0, grupo: grp }));
+    // Custo (despesa + combustivel) por km: gerente, gerente com a equipe e supervisor (7.30.0)
+    const kmHtml = (() => {
+      const ck = custoPorKm(d);
+      if (!ck) return '';
+      const RK = (x) => (x === null || x === undefined ? '—' : reais(x, 2));
+      const dv = (x) => (x === null || x === undefined || !isFinite(x) ? '' : x);
+      const cel = (x, html) => `<td class="n" data-v="${dv(x)}">${html}</td>`;
+      const linhaVar = (x) => (x ? `<span class="c ${x.bom === true ? 'bom' : x.bom === false ? 'ruim' : ''}">${esc(x.texto)}</span>` : '');
+      const sinal = (o) => [o.mes === null ? null : comparar(o.mes, o.ly, 'LY'), o.mes === null ? null : comparar(o.mes, o.med, 'média')].map(linhaVar).filter(Boolean).join('<br>') || '—';
+      const tab = (lista, rot) => `<div class="rola"><table class="tab tab-custo"><thead><tr>
+          <th rowspan="2" data-col="0">${rot}</th><th rowspan="2" class="n" data-col="1">Combustível</th><th rowspan="2" class="n" data-col="2">Despesa</th>
+          <th rowspan="2" class="n" data-col="3">Custo total</th><th rowspan="2" class="n" data-col="4">KM rodado</th><th colspan="4" class="grupo">Custo por km</th></tr>
+          <tr><th class="n ini" data-col="5">${abrev(d.am - 100)}</th><th class="n" data-col="6">Média</th><th class="n" data-col="7">${abrev(d.am)}</th><th data-col="8">Variação</th></tr></thead>
+          <tbody>${lista.map((x) => `<tr><td data-v="${esc(x.nome)}">${esc(x.nome)}</td>${cel(x.comb, reais(x.comb))}${cel(x.desp, reais(x.desp))}${cel(x.custo, reais(x.custo))}${cel(x.km, num(x.km))}
+            <td class="n ini" data-v="${dv(x.ckm.ly)}">${RK(x.ckm.ly)}</td>${cel(x.ckm.med, RK(x.ckm.med))}${cel(x.ckm.mes, `<b>${RK(x.ckm.mes)}</b>`)}<td data-v="${x.ckm.mes === null || !x.ckm.med ? '' : x.ckm.mes / x.ckm.med - 1}">${sinal(x.ckm)}</td></tr>`).join('')
+            || `<tr><td colspan="9">Sem km no mês</td></tr>`}</tbody></table></div>`;
+      return `<div class="grade g1">${card('Custo por km · Gerente', tab(ck.gerentes, 'Gerente'))}</div>
+        <div class="grade g1">${card('Custo por km · Gerente + Supervisores', tab(ck.equipes, 'Gerente e supervisores'))}</div>
+        <div class="grade g1">${card('Custo por km · Supervisor', tab(ck.supervisores, 'Supervisor'))}</div>
+        <p class="nota">Custo por km = (despesa de cartão + combustível) ÷ km rodado no carro de cada um. O km vem do hodômetro de cada abastecimento no Sofit (diferença para o abastecimento anterior da mesma placa). Só entra quem tem carro e km no mês; em Gerente + Supervisores somam só os que têm km. Clique no título de uma coluna para ordenar.</p>`;
+    })();
     add('desp', 'Despesas', secao('desp', 'Acompanhamento de despesas', `${mesCheio} · cartões Vólus e ValeCard`, interativo
       ? `${chip('desp', 'Clique num departamento ou num usuário para filtrar os cartões, a lista e o gasto por dia.')}
       ${variantes('desp', vals.map((x) => ({ valor: x.valor, html: x.kpis })))}
       <div class="grade g2">${rosDep}
         ${variantes('desp', vals.map((x) => ({ valor: x.valor, html: x.lista })))}</div>
-      ${variantes('desp', vals.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.dia}</div>` })))}`
+      ${variantes('desp', vals.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.dia}</div>` })))}
+      ${kmHtml}`
       : `${kpisGeral}
       <div class="grade g2">${rosDep}${listaU('')}</div>
-      <div class="grade g1">${diaGeral}</div>`));
+      <div class="grade g1">${diaGeral}</div>
+      ${kmHtml}`));
   }
 
   // Custo de gestao: combustivel e despesa sobre peso e faturamento
