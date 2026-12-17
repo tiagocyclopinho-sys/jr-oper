@@ -1045,7 +1045,9 @@ function gerarHtml(d, a, opcoes = {}) {
       for (const x of l) { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k]).push(x); }
       return [...m.entries()].map(([chave, itens]) => ({ chave, itens, valor: soma(itens), qtd: somaQ(itens) }));
     };
-    const maiorEstab = (l) => (l.reduce((a, x) => (!a || x.valor > a.valor ? x : a), null) || {}).estab || '';
+    // 7.31.2: linha de pessoa ou de data so mostra o estabelecimento quando ele e o unico do grupo
+    // (antes mostrava o de maior valor, como no Power BI, e parecia que tudo era dali)
+    const maiorEstab = (l) => { const u = [...new Set(l.map((x) => x.estab))]; return u.length === 1 ? u[0] : ''; };
     // pai: valor do filtro em que o cartao aparece, para as barras ficarem acesas
     const barrasConta = (l, pai) => {
       const t = soma(l), g = agrupa(l, 'conta').filter((x) => x.valor).sort((a, b) => b.valor - a.valor);
@@ -1118,7 +1120,7 @@ function gerarHtml(d, a, opcoes = {}) {
         ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: x.conta })))}</div>
       ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.mx}</div>` })))}
       ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.dia}</div>` })))}
-      <p class="nota">A conta contábil vem da planilha Despesa do Power BI (tabela fDespesa): a que foi informada no cartão ou, sem justificativa, a estimada pelo estabelecimento; o que não deu para estimar fica em NÃO CLASSIFICADO. Na tabela, o estabelecimento da linha de pessoa e de data é o de maior valor.</p>
+      <p class="nota">A conta contábil vem da planilha Despesa do Power BI (tabela fDespesa): a que foi informada no cartão ou, sem justificativa, a estimada pelo estabelecimento; o que não deu para estimar fica em NÃO CLASSIFICADO. Na tabela, a linha de pessoa e de data só mostra o estabelecimento quando todas as despesas dela são do mesmo lugar; abra a linha para ver cada um.</p>
       ${kmHtml}`
       : interativo
       ? `${chip('desp', 'Clique num departamento ou num usuário para filtrar os cartões, a lista e o gasto por dia.')}
