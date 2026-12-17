@@ -1454,6 +1454,7 @@ main{max-width:1280px;margin:0 auto;padding:8px 24px 40px}
 .mx-bt{display:flex;gap:6px;margin:-4px 0 8px}.mx-tudo{border:1px solid #BCD0EA;background:#fff;color:var(--marinho);border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer}
 [hidden]{display:none!important}
 .clic{cursor:pointer}.clic:hover{opacity:.82}.apagado{opacity:.25}
+.grade>.variante{display:flex;flex-direction:column;min-width:0}.grade>.variante>.card{flex:1}
 .dica{color:var(--suave);font-size:12px;margin:-4px 0 8px}
 .kpis.g2k{grid-template-columns:repeat(2,1fr)}
 .abas{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.aba{border:1px solid #BCD0EA;background:#fff;color:var(--marinho);border-radius:18px;padding:6px 16px;font-weight:600;font-size:13px;cursor:pointer}.aba.on{background:var(--azul);border-color:var(--azul);color:#fff}
