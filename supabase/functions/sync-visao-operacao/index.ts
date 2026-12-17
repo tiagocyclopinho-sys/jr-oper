@@ -315,6 +315,19 @@ const SECOES: Record<string, (t: string, am: number, soInd: boolean) => Promise<
     await pares("usuario_dep", "dNome[Dep]", "dNome[Nome]");
     await pares("dep_dia", "dNome[Dep]", "'dCalendário'[Data]");
     await pares("usuario_dia", "dNome[Nome]", "'dCalendário'[Data]");
+    // 7.31.0 (17/12/2026): conta contabil (fDespesa, desde o Despesa.pbix de 16/12) e o
+    // detalhe para a matriz Nome > Data > Conta/Estabelecimento, como no Power BI.
+    // Rotulo do detalhe: "DEP | NOME | AAAA-MM-DD | CONTA | ESTABELECIMENTO".
+    quad.push(...await quadro(t, "despesa", "conta", "fDespesa[Conta Contábil]", f, ["[Valor Total]", "[Qtd Total]"]));
+    const det = await dax(t, "despesa", `EVALUATE SUMMARIZECOLUMNS(dNome[Dep], dNome[Nome], fDespesa[Data], fDespesa[Conta Contábil],
+      fDespesa[Estabelecimento], ${f}, "v", [Valor Total], "q", [Qtd Total])`);
+    const sem = (v: any) => rot(v).replace(/\|/g, "/");
+    det.filter((r) => r["[v]"] !== null && Number(r["[v]"]) !== 0)
+      .sort((x, y) => (y["[v]"] ?? 0) - (x["[v]"] ?? 0))
+      .forEach((r, i) => quad.push({
+        quadro: "detalhe", ordem: i + 1, valor: num(r["[v]"]), valor2: num(r["[q]"]),
+        rotulo: [r["dNome[Dep]"], r["dNome[Nome]"], r["fDespesa[Data]"], r["fDespesa[Conta Contábil]"], r["fDespesa[Estabelecimento]"]].map(sem).join(" | "),
+      }));
     return { ind, quad };
   },
 
