@@ -1032,6 +1032,64 @@ function gerarHtml(d, a, opcoes = {}) {
       ...usuarios.map((nm) => ({ valor: nm, kpis: kpisUsu(nm), lista: listaU(depDe[nm]), dia: porDia(usuDia, nm, titulo(nm)) })),
     ] : [];
     const rosDep = card('Por departamento', rosca(deps.map((x) => ({ rotulo: titulo(x.rotulo), valor: x.valor, filtro: x.rotulo })), { fmt: R0, grupo: grp }));
+    // 7.31.0 (Tiago, 17/12/2026): conta contabil e matriz Nome > Data > Conta contabil, como no
+    // Power BI, no lugar das barras de usuarios. Quadro "detalhe": "DEP | NOME | data | CONTA | ESTABELECIMENTO".
+    const det = d.q('despesa', 'detalhe').map((x) => {
+      const [dep, nome, data, conta, estab] = x.rotulo.split(' | ');
+      return { dep, nome, data, conta, estab, valor: Number(x.valor) || 0, qtd: Number(x.valor2) || 0 };
+    });
+    const comMatriz = interativo && det.length > 0;
+    const soma = (l) => l.reduce((t, x) => t + x.valor, 0), somaQ = (l) => l.reduce((t, x) => t + x.qtd, 0);
+    const agrupa = (l, k) => {
+      const m = new Map();
+      for (const x of l) { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k]).push(x); }
+      return [...m.entries()].map(([chave, itens]) => ({ chave, itens, valor: soma(itens), qtd: somaQ(itens) }));
+    };
+    const maiorEstab = (l) => (l.reduce((a, x) => (!a || x.valor > a.valor ? x : a), null) || {}).estab || '';
+    // pai: valor do filtro em que o cartao aparece, para as barras ficarem acesas
+    const barrasConta = (l, pai) => {
+      const t = soma(l), g = agrupa(l, 'conta').filter((x) => x.valor).sort((a, b) => b.valor - a.valor);
+      return barrasH(g.map((x) => ({ rotulo: x.chave, valor: x.valor, filtro: x.chave, pai, texto: `${reais(x.valor)} · ${pct(t ? x.valor / t : null, 1)}` })), { fmt: R0, cor: CH.azul, larguraRot: 150, grupo: grp });
+    };
+    let mxSeq = 0;
+    const matriz = (l, tit, aberto = false) => {
+      const id = `mx${++mxSeq}`, t = soma(l), esc2 = (x) => esc(x === '(Em branco)' ? '' : x);
+      const pessoas = agrupa(l, 'nome').sort((a, b) => b.valor - a.valor);
+      const corpo = pessoas.map((p, i) => {
+        const pid = `${id}-${i}`;
+        const dias = agrupa(p.itens, 'data').sort((a, b) => a.chave.localeCompare(b.chave));
+        return `<tr class="mx1"><td><button type="button" class="mx-t" data-mx="${pid}">${aberto ? '−' : '+'}</button><span class="mx-f" data-grupo="desp" data-valor="${esc(p.chave)}" title="Filtrar a seção por esta pessoa">${esc(titulo(p.chave))}</span></td>
+          <td class="es">${esc2(maiorEstab(p.itens))}</td><td class="n">${num(p.qtd)}</td><td class="n"><b>${reais(p.valor, 2)}</b></td><td class="n">${pct(t ? p.valor / t : null, 1)}</td></tr>`
+          + dias.map((dd, j) => {
+            const did = `${pid}-${j}`;
+            return `<tr class="mx2" data-p="${pid}"${aberto ? '' : ' hidden'}><td><button type="button" class="mx-t" data-mx="${did}">+</button>${dataBr(dd.chave)}</td>
+              <td class="es">${esc2(maiorEstab(dd.itens))}</td><td class="n">${num(dd.qtd)}</td><td class="n">${reais(dd.valor, 2)}</td><td></td></tr>`
+              + dd.itens.slice().sort((a, b) => b.valor - a.valor).map((x) => `<tr class="mx3" data-p="${did}" hidden><td>${esc(x.conta)}</td>
+              <td class="es">${esc2(x.estab)}</td><td class="n">${num(x.qtd)}</td><td class="n">${reais(x.valor, 2)}</td><td></td></tr>`).join('');
+          }).join('');
+      }).join('');
+      return card(`Despesas por pessoa, data e conta contábil${tit ? ` · ${tit}` : ''}`, `<div class="mx-bt"><button type="button" class="mx-tudo" data-abre="1">+ Abrir as datas</button><button type="button" class="mx-tudo" data-abre="0">− Recolher tudo</button></div>
+        <div class="mx-caixa"><table class="tab mx"><thead><tr><th>Nome · Data · Conta contábil</th><th>Estabelecimento</th><th class="n">Qtd</th><th class="n">Valor total</th><th class="n">%</th></tr></thead>
+        <tbody>${corpo || '<tr><td colspan="5">Sem despesas</td></tr>'}</tbody><tfoot><tr><td>Total</td><td></td><td class="n">${num(somaQ(l))}</td><td class="n">${reais(t, 2)}</td><td></td></tr></tfoot></table></div>`.replace(/>\s+</g, '><'));
+    };
+    const diaDe = (l, tit) => { const m = {}; for (const x of l) m[x.data] = (m[x.data] || 0) + x.valor; return card(`Gasto por dia (R$) · ${tit}`, colunas(diasMes.map((x) => diaMes(x.rotulo)), [{ nome: 'Valor', cor: CH.ambar, valores: diasMes.map((x) => m[x.rotulo] || 0) }], { fmt: N0, altura: 240, W: 1180 })); };
+    const kpisConta = (c) => {
+      const l = det.filter((x) => x.conta === c), vl = soma(l), q = somaQ(l), ps = agrupa(l, 'nome').sort((a, b) => b.valor - a.valor);
+      return `<div class="kpis k5">${kpi(reais(vl, 2), `Valor · ${c}`, { texto: `${pct(tot ? vl / tot : null, 1)} do total`, bom: null })}${kpi(num(q), 'Transações')}
+        ${kpi(reais(q ? vl / q : null, 2), 'Média por transação', { texto: `geral ${reais(s('ticket'), 2)}`, bom: null })}${kpi(num(ps.length), 'Usuários com gasto')}
+        ${kpi(ps[0] ? titulo(ps[0].chave) : '—', 'Maior gasto', ps[0] ? { texto: `${reais(ps[0].valor, 2)} · ${pct(vl ? ps[0].valor / vl : null, 1)} da conta`, bom: null } : null)}</div>`;
+    };
+    const contaGeral = comMatriz ? card('Por conta contábil', barrasConta(det, '')) : '';
+    const valsMx = comMatriz ? [
+      { valor: '', kpis: kpisGeral, ros: rosDep, conta: contaGeral, mx: matriz(det, ''), dia: diaGeral },
+      ...deps.map((dp) => { const l = det.filter((x) => x.dep === dp.rotulo), tt = titulo(dp.rotulo);
+        return { valor: dp.rotulo, kpis: kpisDep(dp.rotulo), ros: rosDep, conta: card(`Por conta contábil · ${tt}`, barrasConta(l, dp.rotulo)), mx: matriz(l, tt), dia: porDia(depDia, dp.rotulo, tt) }; }),
+      ...[...new Set(det.map((x) => x.nome))].filter((nm) => depDe[nm]).map((nm) => { const l = det.filter((x) => x.nome === nm), tt = titulo(nm);
+        return { valor: nm, kpis: kpisUsu(nm), ros: rosDep, conta: card(`Por conta contábil · ${tt}`, barrasConta(l, nm)), mx: matriz(l, tt, true), dia: porDia(usuDia, nm, tt) }; }),
+      ...[...new Set(det.filter((x) => x.valor).map((x) => x.conta))].map((c) => { const l = det.filter((x) => x.conta === c);
+        return { valor: c, kpis: kpisConta(c), ros: card(`Por departamento · ${c}`, rosca(agrupa(l, 'dep').filter((x) => x.valor).sort((a, b) => b.valor - a.valor).map((x) => ({ rotulo: titulo(x.chave), valor: x.valor, filtro: x.chave, pai: c })), { fmt: R0, grupo: grp })),
+          conta: contaGeral, mx: matriz(l, c), dia: diaDe(l, c) }; }),
+    ] : [];
     // Custo (despesa + combustivel) por km: gerente, gerente com a equipe e supervisor (7.30.0)
     const kmHtml = (() => {
       const ck = custoPorKm(d);
@@ -1053,7 +1111,16 @@ function gerarHtml(d, a, opcoes = {}) {
         <div class="grade g1">${card('Custo por km · Supervisor', tab(ck.supervisores, 'Supervisor'))}</div>
         <p class="nota">Custo por km = (despesa de cartão + combustível) ÷ km rodado no carro de cada um. O km vem do hodômetro de cada abastecimento no Sofit (diferença para o abastecimento anterior da mesma placa). Só entra quem tem carro e km no mês; em Gerente + Supervisores somam só os que têm km. Clique no título de uma coluna para ordenar.</p>`;
     })();
-    add('desp', 'Despesas', secao('desp', 'Acompanhamento de despesas', `${mesCheio} · cartões Vólus e ValeCard`, interativo
+    add('desp', 'Despesas', secao('desp', 'Acompanhamento de despesas', `${mesCheio} · cartões Vólus e ValeCard`, comMatriz
+      ? `${chip('desp', 'Clique num departamento, numa conta contábil ou no nome de uma pessoa na tabela para filtrar a seção. Use o + para abrir as datas e as contas de cada pessoa.')}
+      ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: x.kpis })))}
+      <div class="grade g2">${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: x.ros })))}
+        ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: x.conta })))}</div>
+      ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.mx}</div>` })))}
+      ${variantes('desp', valsMx.map((x) => ({ valor: x.valor, html: `<div class="grade g1">${x.dia}</div>` })))}
+      <p class="nota">A conta contábil vem da planilha Despesa do Power BI (tabela fDespesa): a que foi informada no cartão ou, sem justificativa, a estimada pelo estabelecimento; o que não deu para estimar fica em NÃO CLASSIFICADO. Na tabela, o estabelecimento da linha de pessoa e de data é o de maior valor.</p>
+      ${kmHtml}`
+      : interativo
       ? `${chip('desp', 'Clique num departamento ou num usuário para filtrar os cartões, a lista e o gasto por dia.')}
       ${variantes('desp', vals.map((x) => ({ valor: x.valor, html: x.kpis })))}
       <div class="grade g2">${rosDep}
@@ -1378,6 +1445,13 @@ main{max-width:1280px;margin:0 auto;padding:8px 24px 40px}
 .tab{width:100%;border-collapse:collapse;font-size:12.5px}.tab th{background:var(--marinho);color:#fff;text-align:left;padding:7px 8px;font-weight:600}
 .tab td{padding:6px 8px;border-bottom:1px solid #EEF2F6}.tab .n{text-align:right;white-space:nowrap}.rola{overflow-x:auto}.tab-custo{font-size:11px}.tab-custo th,.tab-custo td{padding:5px 4px;vertical-align:middle}.tab-custo .c{white-space:nowrap;font-size:10.5px}.tab-custo .grupo{text-align:center;border-left:2px solid #fff}.tab-custo th[data-col]{cursor:pointer;user-select:none}.tab-custo th[data-col]:hover{text-decoration:underline}.tab-custo th[data-ordem="desc"]::after{content:" ▼"}.tab-custo th[data-ordem="asc"]::after{content:" ▲"}.tab-custo th.ini{border-left:2px solid #fff}.tab-custo td.ini{border-left:2px solid #DCE3EA}.nota{color:var(--suave);font-size:12px;font-style:italic;margin:6px 0 0}
 .vazio{color:var(--suave);text-align:center;padding:30px 0}
+.mx-caixa{max-height:560px;overflow:auto;border:1px solid var(--borda);border-radius:6px}.mx thead th{position:sticky;top:0;z-index:1}
+.mx tfoot td{position:sticky;bottom:0;background:#E8F0FB;font-weight:700;border-top:1px solid var(--borda)}
+.mx .es{color:var(--suave);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mx tr.mx1 td{font-weight:600;background:#FAFCFE}
+.mx tr.mx2 td:first-child{padding-left:28px}.mx tr.mx3 td{font-size:12px}.mx tr.mx3 td:first-child{padding-left:56px;color:var(--suave)}
+.mx-t{border:1px solid #BCD0EA;background:#fff;color:var(--azul);border-radius:4px;width:20px;height:20px;line-height:16px;padding:0;margin-right:6px;cursor:pointer;font-weight:700}
+.mx-f{cursor:pointer}.mx-f:hover{text-decoration:underline;color:var(--azul)}
+.mx-bt{display:flex;gap:6px;margin:-4px 0 8px}.mx-tudo{border:1px solid #BCD0EA;background:#fff;color:var(--marinho);border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer}
 [hidden]{display:none!important}
 .clic{cursor:pointer}.clic:hover{opacity:.82}.apagado{opacity:.25}
 .dica{color:var(--suave);font-size:12px;margin:-4px 0 8px}
@@ -1443,7 +1517,29 @@ footer{max-width:1280px;margin:0 auto;padding:16px 24px 30px;color:var(--suave);
     }
     var limpar = e.target.closest('.chip button');
     if (limpar) { aplicar(limpar.parentNode.getAttribute('data-chip'), ''); return; }
-    var el = e.target.closest('.clic');
+    var mt = e.target.closest('.mx-t');
+    if (mt) {
+      var id = mt.getAttribute('data-mx'), abrir = mt.textContent === '+';
+      mt.textContent = abrir ? '−' : '+';
+      mt.closest('tbody').querySelectorAll('tr[data-p]').forEach(function (r) {
+        var p = r.getAttribute('data-p');
+        if (abrir ? p === id : (p === id || p.indexOf(id + '-') === 0)) {
+          r.hidden = !abrir;
+          if (!abrir) { var b = r.querySelector('.mx-t'); if (b) b.textContent = '+'; }
+        }
+      });
+      return;
+    }
+    var tudo = e.target.closest('.mx-tudo');
+    if (tudo) {
+      var corpo = tudo.closest('.card').querySelector('tbody'), ab = tudo.getAttribute('data-abre') === '1';
+      corpo.querySelectorAll('tr.mx2').forEach(function (r) { r.hidden = !ab; });
+      corpo.querySelectorAll('tr.mx3').forEach(function (r) { r.hidden = true; });
+      corpo.querySelectorAll('tr.mx1 .mx-t').forEach(function (b) { b.textContent = ab ? '−' : '+'; });
+      corpo.querySelectorAll('tr.mx2 .mx-t').forEach(function (b) { b.textContent = '+'; });
+      return;
+    }
+    var el = e.target.closest('.clic, .mx-f');
     if (!el) return;
     var g = el.getAttribute('data-grupo'), val = el.getAttribute('data-valor');
     aplicar(g, document.body.getAttribute('data-f-' + g) === val ? '' : val, el.getAttribute('data-pai'));
